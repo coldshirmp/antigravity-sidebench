@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build panel and server
+        run: npm run build
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          git archive --format=zip -o "antigravity-sidebench-${VERSION}-source.zip" HEAD
+          rm -rf staging
+          mkdir -p staging/antigravity-sidebench
+          git archive HEAD | tar -x -C staging/antigravity-sidebench
+          cp -r dist staging/antigravity-sidebench/dist
+          (cd staging && zip -qr "../antigravity-sidebench-${VERSION}.zip" antigravity-sidebench)
+          ls -lh antigravity-sidebench-*.zip
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Sidebench ${{ env.TAG }}
+          draft: false
+          prerelease: false
+          body: |
+            Built from `${{ env.TAG }}` by GitHub Actions. Files, Git and a terminal for every Antigravity project — in the side panel.
+
+            **What's inside**
+            - Multi-project file tree with Monaco editor, hash-checked save (`Ctrl+S`) and `Ctrl+P` quick open
+            - Per-folder Git: status, stage/unstage, commit, pull/push, revert, diff, log, show, branches, checkout
+            - Integrated PowerShell 7 terminal with multiple tabs
+            - Appearance settings: UI/code fonts, sizes, density, light/dark theme
+            - MCP tools (`open_editor`, `read_file`, `save_file`, `git_*`, `terminal_*`) so the agent works in the same sandbox
+
+            **Downloads**
+            - `antigravity-sidebench-*.zip` — plugin with `dist/` already built; unpack, then run `npm install`
+            - `antigravity-sidebench-*-source.zip` — source only
+
+            **Install**
+            1. Unpack into `~/.gemini/config/plugins/antigravity-sidebench`
+            2. `npm install`
+            3. Restart Antigravity, enable **Sidebench** in Customizations, start the MCP server `antigravity-sidebench_editor`
+
+            Requirements: Node.js 20+, PowerShell 7 (`pwsh`), Git for source control. MIT licensed.
+          files: |
+            antigravity-sidebench-*-source.zip
+            antigravity-sidebench-[0-9]*.zip
