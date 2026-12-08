@@ -118,6 +118,7 @@ antigravity-sidebench/
 ├── scripts/             # 构建与测试脚本
 ├── src/                 # MCP 服务：文件、Git、终端、设置
 ├── ui/                  # 面板 UI：外壳、编辑器、终端、设置
+├── site/                # 官网静态页面：site/index.html，无需构建
 ├── dist/                # 构建产物（生成，不提交）
 ├── mcp_config.json
 ├── plugin.json

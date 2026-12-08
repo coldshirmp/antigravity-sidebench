@@ -124,6 +124,7 @@ antigravity-sidebench/
 ├── scripts/             # build and test scripts
 ├── src/                 # MCP server: files, Git, terminal, settings
 ├── ui/                  # panel UI: shell, editor, terminal, settings
+├── site/                # landing page: site/index.html, no build step
 ├── dist/                # build output (generated)
 ├── mcp_config.json
 ├── plugin.json

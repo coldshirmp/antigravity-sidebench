@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidebench — files, Git and a terminal in the Antigravity side panel</title>
+<meta name="description" content="Sidebench is an Antigravity plugin that puts a file tree, a Monaco editor with hash-checked saves, per-folder Git and a PowerShell terminal in the side panel.">
+<meta name="theme-color" content="#ffffff" id="theme-color-meta">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Sidebench — the side panel, turned into a workbench">
+<meta property="og:description" content="Files, Git and a real terminal for every Antigravity project. The same sandbox your agent uses.">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<script>
+  // Resolve language and theme before first paint so neither ever flashes.
+  // Storage may be blocked; the defaults still apply in that case.
+  (function () {
+    var root = document.documentElement;
+    var savedLang = null;
+    var pref = null;
+    try {
+      savedLang = localStorage.getItem('sidebench.lang');
+      pref = localStorage.getItem('sidebench.theme');
+    } catch (e) { /* storage blocked */ }
+
+    var lang = savedLang === 'zh' || savedLang === 'en'
+      ? savedLang
+      : ((navigator.language || 'en').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en');
+    root.lang = lang;
+
+    if (pref !== 'light' && pref !== 'dark') pref = 'auto';
+    var dark = pref === 'dark'
+      || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    root.dataset.theme = dark ? 'dark' : 'light';
+    root.dataset.themePref = pref;
+    root.style.colorScheme = dark ? 'dark' : 'light';
+  })();
+</script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M4 12.15V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2h-3.35"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="m5 16-3 3 3 3"/><path d="m9 22 3-3-3-3"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-folder-git" viewBox="0 0 24 24"><path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/></symbol>
+    <symbol id="i-file-code" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/></symbol>
+    <symbol id="i-file-json" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1"/><path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1"/></symbol>
+    <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+    <symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></symbol>
+    <symbol id="i-git-compare" viewBox="0 0 24 24"><circle cx="5" cy="6" r="3"/><path d="M12 6h5a2 2 0 0 1 2 2v7"/><path d="m15 9-3-3 3-3"/><circle cx="19" cy="18" r="3"/><path d="M12 18H7a2 2 0 0 1-2-2V9"/><path d="m9 15 3 3-3 3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+  </defs>
+</svg>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top">
+      <svg class="ic brand-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+      <span class="brand-name">Sidebench</span>
+      <span class="brand-version">0.0.3</span>
+    </a>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#install" data-i18n="nav.install">Install</a>
+      <a href="#keys" data-i18n="nav.keys">Keys</a>
+      <a class="nav-github" href="https://github.com/coldshirmp/antigravity-sidebench">
+        <span>GitHub</span>
+        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
+      </a>
+      <button class="icon-btn" type="button" id="theme-toggle">
+        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-monitor"/></svg>
+      </button>
+      <button class="lang" type="button" id="lang-toggle" aria-label="Switch language">中文</button>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap" id="top">
+    <div class="hero-copy">
+      <p class="eyebrow" data-i18n="hero.eyebrow">Antigravity plugin</p>
+      <h1 data-i18n="hero.title">Files, Git and a terminal, in the side panel.</h1>
+      <p class="lede" data-i18n="hero.lede">Sidebench turns the side panel into a small workbench: every project’s files, a Monaco editor that checks the file before it writes, Git for each folder, and a real PowerShell session. The agent works in the same sandbox you do.</p>
+      <div class="cta-row">
+        <a class="button button-primary" href="#install" data-i18n="hero.cta.install">Install Sidebench</a>
+        <a class="button button-quiet" href="https://github.com/coldshirmp/antigravity-sidebench">
+          <span data-i18n="hero.cta.source">View source</span>
+          <svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
+        </a>
+      </div>
+      <p class="meta-line">MIT · Node.js 20+ · PowerShell 7 · <span data-i18n="hero.meta.agent">MCP tools included</span></p>
+    </div>
+
+    <figure class="panel-figure">
+      <div class="panel" id="panel">
+        <div class="panel-titlebar">
+          <span class="panel-project">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#i-folder-git"/></svg>
+            <span>antigravity-sidebench</span>
+            <svg class="ic ic-xs chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+          </span>
+          <span class="panel-count" aria-hidden="true">3</span>
+          <span class="panel-tools" aria-hidden="true">
+            <svg class="ic ic-sm"><use href="#i-refresh"/></svg>
+            <svg class="ic ic-sm"><use href="#i-settings"/></svg>
+          </span>
+        </div>
+
+        <div class="panel-tabs" role="tablist" aria-label="Panel views">
+          <button role="tab" id="tab-editor" aria-controls="pane-editor" aria-selected="true" tabindex="0" data-pane="editor">
+            <svg class="ic ic-xs" aria-hidden="true"><use href="#i-file-code"/></svg>
+            <span data-i18n="panel.tab.editor">Editor</span>
+          </button>
+          <button role="tab" id="tab-diff" aria-controls="pane-diff" aria-selected="false" tabindex="-1" data-pane="diff">
+            <svg class="ic ic-xs" aria-hidden="true"><use href="#i-git-compare"/></svg>
+            <span data-i18n="panel.tab.diff">Diff</span>
+          </button>
+          <button role="tab" id="tab-terminal" aria-controls="pane-terminal" aria-selected="false" tabindex="-1" data-pane="terminal">
+            <svg class="ic ic-xs" aria-hidden="true"><use href="#i-terminal"/></svg>
+            <span data-i18n="panel.tab.terminal">Terminal</span>
+          </button>
+        </div>
+
+        <div class="panel-body">
+          <ul class="tree" aria-label="Project files">
+            <li class="tree-row depth-0 is-open"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-folder-open"/></svg><span class="tree-name">assets</span></li>
+            <li class="tree-row depth-1"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-folder"/></svg><span class="tree-name">fonts</span></li>
+            <li class="tree-row depth-0 is-open"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-folder-open"/></svg><span class="tree-name">src</span></li>
+            <li class="tree-row depth-1 is-active"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-file-code"/></svg><span class="tree-name">server.mjs</span></li>
+            <li class="tree-row depth-1"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-file-code"/></svg><span class="tree-name">git.mjs</span></li>
+            <li class="tree-row depth-1"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-file-code"/></svg><span class="tree-name">terminal.mjs</span></li>
+            <li class="tree-row depth-0"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-folder"/></svg><span class="tree-name">node_modules</span></li>
+            <li class="tree-row depth-0"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-folder"/></svg><span class="tree-name">.git</span></li>
+            <li class="tree-row depth-0"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-folder"/></svg><span class="tree-name">dist</span></li>
+            <li class="tree-row depth-0"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-file-text"/></svg><span class="tree-name">README.md</span></li>
+            <li class="tree-row depth-0"><svg class="ic ic-xs twist"><use href="#i-chevron-right"/></svg><svg class="ic ic-sm kind"><use href="#i-file-json"/></svg><span class="tree-name">package.json</span></li>
+          </ul>
+
+          <div class="pane-wrap">
+            <section class="pane" id="pane-editor" role="tabpanel" aria-labelledby="tab-editor">
+              <div class="pane-header"><span class="file-chip">server.mjs</span></div>
+              <pre class="code" aria-label="server.mjs"><code><span class="l"><span class="k">import</span> { readdir } <span class="k">from</span> <span class="s">'node:fs/promises'</span>;</span><span class="l"><span class="k">import</span> path <span class="k">from</span> <span class="s">'node:path'</span>;</span><span class="l"> </span><span class="l"><span class="c">// One level per expand, so node_modules</span></span><span class="l"><span class="c">// costs nothing until you open it.</span></span><span class="l"><span class="k">export async function</span> <span class="f">listChildren</span>(dir) {</span><span class="l">  <span class="k">const</span> entries = <span class="k">await</span> <span class="f">readdir</span>(dir, {</span><span class="l">    withFileTypes: <span class="k">true</span>,</span><span class="l">  });</span><span class="l">  <span class="k">return</span> entries</span><span class="l">    .<span class="f">filter</span>((entry) =&gt; !entry.<span class="f">isSymbolicLink</span>())</span><span class="l">    .<span class="f">map</span>((entry) =&gt; ({</span><span class="l">      abs: path.<span class="f">join</span>(dir, entry.name),</span><span class="l">      type: entry.<span class="f">isDirectory</span>() ? <span class="s">'directory'</span> : <span class="s">'file'</span>,</span><span class="l">    }));</span><span class="l">}</span></code></pre>
+            </section>
+
+            <section class="pane" id="pane-diff" role="tabpanel" aria-labelledby="tab-diff" hidden>
+              <div class="pane-header"><span class="file-chip">src/server.mjs</span><span class="diff-stat"><span class="plus">+2</span> <span class="minus">−0</span></span></div>
+              <div class="diff" aria-label="Working tree diff">
+                <p class="hunk">@@ -204,9 +204,11 @@ listChildren(dir)</p>
+                <p class="row ctx"><span class="sign"> </span>  const items = [];</p>
+                <p class="row ctx"><span class="sign"> </span>  let truncated = false;</p>
+                <p class="row add"><span class="sign">+</span>  // Every file is listed, binaries included.</p>
+                <p class="row add"><span class="sign">+</span>  if (entry.isFile()) items.push({ abs: full });</p>
+                <p class="row ctx"><span class="sign"> </span>  return { items, truncated };</p>
+              </div>
+            </section>
+
+            <section class="pane" id="pane-terminal" role="tabpanel" aria-labelledby="tab-terminal" hidden>
+              <div class="pane-header"><span class="file-chip">pwsh</span><span class="term-tabs" aria-hidden="true">1 · 2</span></div>
+              <div class="term" aria-label="PowerShell session">
+                <p><span class="prompt">PS D:\_code_\antigravity-sidebench&gt;</span> npm test</p>
+                <p class="term-out">&gt; node scripts/test.mjs</p>
+                <p class="term-out">All checks passed.</p>
+                <p><span class="prompt">PS D:\_code_\antigravity-sidebench&gt;</span> <span class="caret" aria-hidden="true"></span></p>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div class="panel-status">
+          <span>UTF-8</span>
+          <span class="dot" aria-hidden="true">·</span>
+          <span><span data-i18n="panel.status.saved">Saved</span></span>
+          <span class="spacer"></span>
+          <span>Ctrl+P</span>
+        </div>
+      </div>
+      <figcaption class="sr-only" data-i18n="panel.caption">Preview of the Sidebench panel: a project file tree beside an editor, with Diff and Terminal tabs.</figcaption>
+    </figure>
+  </section>
+
+  <section class="section wrap" id="features">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="features.eyebrow">What it does</p>
+      <h2 data-i18n="features.title">A workbench, not a preview pane.</h2>
+      <p class="section-lede" data-i18n="features.lede">Six things the panel does, all against the project folders Antigravity already knows about.</p>
+    </div>
+
+    <ul class="feature-grid">
+      <li class="feature">
+        <svg class="ic feature-icon" aria-hidden="true"><use href="#i-folder-git"/></svg>
+        <h3 data-i18n="f1.title">One tree, every project</h3>
+        <p data-i18n="f1.body">Sidebench reads Antigravity’s project registry and groups folders by project. A folder shared by two projects appears under both and edits the same files.</p>
+      </li>
+      <li class="feature">
+        <svg class="ic feature-icon" aria-hidden="true"><use href="#i-folder-open"/></svg>
+        <h3 data-i18n="f2.title">Nothing hidden</h3>
+        <p data-i18n="f2.body">node_modules, .git, dist, binaries: every file is listed. Each folder is read when you expand it, so a large repository still opens at once.</p>
+      </li>
+      <li class="feature">
+        <svg class="ic feature-icon" aria-hidden="true"><use href="#i-file-code"/></svg>
+        <h3 data-i18n="f3.title">An editor that checks first</h3>
+        <p data-i18n="f3.body">Monaco brings highlighting, find and replace. Ctrl+S verifies the file’s hash before writing, so a change made outside the panel is never overwritten.</p>
+      </li>
+      <li class="feature">
+        <svg class="ic feature-icon" aria-hidden="true"><use href="#i-git-compare"/></svg>
+        <h3 data-i18n="f4.title">Diffs and history</h3>
+        <p data-i18n="f4.body">Working-tree changes render with diff2html. Open a file’s history, or a commit, without leaving the panel.</p>
+      </li>
+      <li class="feature">
+        <svg class="ic feature-icon" aria-hidden="true"><use href="#i-git-branch"/></svg>
+        <h3 data-i18n="f5.title">Git for each folder</h3>
+        <p data-i18n="f5.body">Status, stage, unstage, commit, pull, push, revert, log, show, branches and checkout — per repository, not per workspace.</p>
+      </li>
+      <li class="feature">
+        <svg class="ic feature-icon" aria-hidden="true"><use href="#i-terminal"/></svg>
+        <h3 data-i18n="f6.title">A real terminal</h3>
+        <p data-i18n="f6.body">PowerShell 7 in a PTY, with tabs and its own font and theme settings, running beside your code and independent of the agent.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section class="section wrap" id="install">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="install.eyebrow">Install</p>
+      <h2 data-i18n="install.title">Three steps, about a minute.</h2>
+      <p class="section-lede" data-i18n="install.lede">Node.js 20 or newer and PowerShell 7 on your PATH. Git, for the source-control features.</p>
+    </div>
+
+    <div class="install-grid">
+      <ol class="steps">
+        <li>
+          <h3 data-i18n="install.s1.title">Open the plugins folder</h3>
+          <div class="cmd">
+            <code>cd $env:USERPROFILE\.gemini\config\plugins</code>
+          </div>
+          <p class="note" data-i18n="install.s1.note">On macOS or Linux it is ~/.gemini/config/plugins.</p>
+        </li>
+        <li>
+          <h3 data-i18n="install.s2.title">Clone, install and build</h3>
+          <div class="cmd-holder">
+            <pre class="cmd cmd-block" id="install-script"><code>git clone https://github.com/coldshirmp/antigravity-sidebench.git
+cd antigravity-sidebench
+npm install
+npm run build</code></pre>
+            <button class="copy-icon" type="button" data-copy-target="install-script">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+              <span class="sr-only" data-i18n="copy.action">Copy the install commands</span>
+            </button>
+            <span class="sr-only" role="status" data-copy-status></span>
+          </div>
+        </li>
+        <li>
+          <h3 data-i18n="install.s3.title">Restart Antigravity</h3>
+          <p data-i18n="install.s3.body">Open Customizations → Plugins, enable Sidebench, then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar.</p>
+        </li>
+      </ol>
+
+      <p class="note" data-i18n="install.script.note">After changing UI or server code, run npm run build again and restart the MCP server.</p>
+    </div>
+  </section>
+
+  <section class="section wrap" id="keys">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="keys.eyebrow">Keys</p>
+      <h2 data-i18n="keys.title">Two shortcuts do most of the work.</h2>
+    </div>
+    <dl class="keys">
+      <div class="key-row">
+        <dt><kbd>Ctrl</kbd><kbd>P</kbd></dt>
+        <dd data-i18n="keys.p">Quick open a file in the current project.</dd>
+      </div>
+      <div class="key-row">
+        <dt><kbd>Ctrl</kbd><kbd>S</kbd></dt>
+        <dd data-i18n="keys.s">Save, after the hash check.</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="section wrap" id="limits">
+    <div class="section-head">
+      <p class="eyebrow" data-i18n="limits.eyebrow">Boundaries</p>
+      <h2 data-i18n="limits.title">What it touches.</h2>
+    </div>
+    <ul class="limits">
+      <li data-i18n="limits.1">Reads and writes run in the local MCP server; the panel never touches the filesystem directly.</li>
+      <li data-i18n="limits.2">Every path must resolve inside a project folder Antigravity registered. Traversal above those roots is rejected.</li>
+      <li data-i18n="limits.3">Symlinks are skipped. The editor opens UTF-8 text up to 8 MB; binary and larger files stay listed in the tree.</li>
+      <li data-i18n="limits.4">The terminal runs with your account and full shell privileges — commands typed there count as commands typed anywhere.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <div class="footer-brand">
+      <svg class="ic" aria-hidden="true"><use href="#i-logo"/></svg>
+      <span>Sidebench</span>
+    </div>
+    <p class="footer-links">
+      <a href="https://github.com/coldshirmp/antigravity-sidebench">GitHub</a>
+      <a href="https://github.com/coldshirmp/antigravity-sidebench#readme" data-i18n="footer.docs">Documentation</a>
+      <a href="https://github.com/coldshirmp/antigravity-sidebench/blob/main/LICENSE" data-i18n="footer.license">License</a>
+    </p>
+    <p class="footer-fine" data-i18n="footer.fine">Independent project, not affiliated with or endorsed by Google. Antigravity is a Google product. Google Sans Flex and Google Sans Code are used under the SIL Open Font License 1.1.</p>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
