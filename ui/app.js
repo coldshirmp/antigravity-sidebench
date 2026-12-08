@@ -1,0 +1,2533 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+  applyHostFonts,
+} from '@modelcontextprotocol/ext-apps';
+import './monaco-environment.js';
+import { createCodeEditor, preloadEditorFont, refreshMonacoAppearance, setDiagReporter } from './monaco-setup.js';
+import { renderFileDiff2Html, renderFileDiffBody } from './diff2html-view.js';
+import { hydrateIcons, icon, iconEl, fileIconName } from './icons.js';
+import { createTerminalManager } from './terminal-ui.js';
+import {
+  applyStoredSidebarWidths,
+  initSidebarResize,
+} from './sidebar-resize.js';
+import {
+  applyAppearance,
+  bindSettingsStorage,
+  hydrateSettings,
+  initSettingsPanel,
+  noteHostTheme,
+  openSettings,
+} from './settings.js';
+
+/* ------------------------------------------------------------------ helpers */
+
+const $ = (id) => document.getElementById(id);
+
+const STORAGE_PROJECT = 'sidebench:project-id';
+const STORAGE_SIDEBAR = 'sidebench:sidebar-collapsed';
+
+const el = {
+  bootScreen: $('bootScreen'),
+  app: $('app'),
+  modeEditor: $('modeEditor'),
+  modeTerminal: $('modeTerminal'),
+  editorTopbar: $('editorTopbar'),
+  editorShell: $('editorShell'),
+  terminalShell: $('terminalShell'),
+  sidebar: $('sidebar'),
+  collapseSidebar: $('collapseSidebar'),
+  expandSidebar: $('expandSidebar'),
+  projectSelectWrap: $('projectSelectWrap'),
+  projectSelectBtn: $('projectSelectBtn'),
+  projectSelectLabel: $('projectSelectLabel'),
+  projectSelectCount: $('projectSelectCount'),
+  projectSelectList: $('projectSelectList'),
+  historyRepoSelectWrap: $('historyRepoSelectWrap'),
+  historyRepoSelectBtn: $('historyRepoSelectBtn'),
+  historyRepoSelectLabel: $('historyRepoSelectLabel'),
+  historyRepoSelectList: $('historyRepoSelectList'),
+  head: $('head'),
+  settingsBtn: $('settingsBtn'),
+  refresh: $('refresh'),
+  save: $('save'),
+  newFile: $('newFile'),
+  newFileBar: $('newFileBar'),
+  newFilePath: $('newFilePath'),
+  newFileCreate: $('newFileCreate'),
+  newFileCancel: $('newFileCancel'),
+  tree: $('tree'),
+  terminalList: $('terminalList'),
+  sideTitle: $('sideTitle'),
+  dot: $('dot'),
+  fileState: $('fileState'),
+  empty: $('empty'),
+  code: $('code'),
+  editorMount: $('editorMount'),
+  tabEditor: $('tabEditor'),
+  tabDiff: $('tabDiff'),
+  tabHistory: $('tabHistory'),
+  paneEditor: $('paneEditor'),
+  paneDiff: $('paneDiff'),
+  paneHistory: $('paneHistory'),
+  terminalSubTabs: $('terminalSubTabs'),
+  terminalStage: $('terminalStage'),
+  terminalNewBtn: $('terminalNewBtn'),
+  terminalNewBtnSide: $('terminalNewBtnSide'),
+  diffFileName: $('diffFileName'),
+  diffFilePath: $('diffFilePath'),
+  diffModeBadge: $('diffModeBadge'),
+  diffStats: $('diffStats'),
+  diffViewInline: $('diffViewInline'),
+  diffViewSplit: $('diffViewSplit'),
+  diffAllFiles: $('diffAllFiles'),
+  diffAllEmpty: $('diffAllEmpty'),
+  diffClose: $('diffClose'),
+  historyList: $('historyList'),
+  historyRepos: $('historyRepos'),
+  historyMeta: $('historyMeta'),
+  historyFiles: $('historyFiles'),
+  historyPatch: $('historyPatch'),
+  status: $('status'),
+  foot: $('foot'),
+  loadingOverlay: $('loadingOverlay'),
+  loadingLabel: $('loadingLabel'),
+  toast: $('toast'),
+  quickOpen: $('quickOpen'),
+  quickOpenInput: $('quickOpenInput'),
+  quickOpenList: $('quickOpenList'),
+  quickOpenCount: $('quickOpenCount'),
+  overlay: $('overlay'),
+  overlayTitle: $('overlayTitle'),
+  overlayMsg: $('overlayMsg'),
+  overlayOk: $('overlayOk'),
+  overlayCancel: $('overlayCancel'),
+};
+
+const app = new App({ name: 'Sidebench', version: '0.0.1' }, {});
+
+/* ---------------------------------------------------------------- app state */
+
+const state = {
+  /** Array of { id, name, folders: [{ folder, items: [{abs, type, size}] }] } */
+  groups: [],
+  selectedProjectId: '',
+  expanded: new Set(),
+  openAbs: '',
+  version: '',
+  dirty: false,
+  saving: false,
+  conflicted: false,
+  toastTimer: null,
+  loadingDoc: false,
+  discardResolver: null,
+  /** repoRoot (lower) → Set of abs paths selected for stage+commit */
+  scmPick: new Map(),
+  /** repoRoot (lower) → commit message draft */
+  scmMessage: new Map(),
+  /** repoRoot (lower) → SCM panel expanded */
+  scmExpanded: new Set(),
+  sidebarCollapsed: false,
+  /** pending git revert abs */
+  revertTarget: '',
+  /** editor | diff | history */
+  viewMode: 'editor',
+  /** editor | terminal — 最顶栏工作区 */
+  surfaceMode: 'editor',
+  diffContext: null,
+  historyRepo: '',
+  historyRepos: [],
+  historyCommits: [],
+  selectedCommit: '',
+  checkoutPending: null,
+  /** Last diff payload for re-layout / option toggles */
+  lastDiffPayload: null,
+  diffSideBySide: false,
+  diffAllContext: null,
+  diffAllExpanded: new Set(),
+  /** Ctrl+P 快速打开：已构建的文件索引与当前结果 */
+  quickOpenAll: [],
+  quickOpenResults: [],
+  quickOpenActive: 0,
+};
+
+let codeEditor = null;
+/** @type {ReturnType<typeof createTerminalManager> | null} */
+let termManager = null;
+
+function editorValue() {
+  return codeEditor?.getValue() ?? '';
+}
+
+function setEditorValue(text, options) {
+  codeEditor?.setValue(text, options);
+}
+
+/* ------------------------------------------------------------------ helpers */
+
+function pathSepFor(abs) {
+  return abs.includes('\\') ? '\\' : '/';
+}
+
+/** Windows-friendly path compare for expand state */
+function normalizeAbs(abs) {
+  return abs.replace(/\//g, '\\').replace(/\\+$/, '');
+}
+
+function pathEquals(a, b) {
+  return normalizeAbs(a).toLowerCase() === normalizeAbs(b).toLowerCase();
+}
+
+function isExpandedPath(abs) {
+  const key = normalizeAbs(abs).toLowerCase();
+  for (const entry of state.expanded) {
+    if (normalizeAbs(entry).toLowerCase() === key) return true;
+  }
+  return false;
+}
+
+function rememberExpanded(abs) {
+  state.expanded.add(normalizeAbs(abs));
+}
+
+function findRootFolderFor(abs) {
+  for (const group of state.groups) {
+    for (const { folder } of group.folders) {
+      const sep = pathSepFor(folder);
+      const root = normalizeAbs(folder);
+      const target = normalizeAbs(abs);
+      if (target === root || target.startsWith(`${root}${sep}`)) return folder;
+    }
+  }
+  return '';
+}
+
+function expandPathTo(abs) {
+  const root = findRootFolderFor(abs);
+  if (!root) return;
+  const sep = pathSepFor(root);
+  rememberExpanded(root);
+  const rel = normalizeAbs(abs).slice(normalizeAbs(root).length + 1);
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  let current = normalizeAbs(root);
+  for (let i = 0; i < parts.length - 1; i++) {
+    current = `${current}${sep}${parts[i]}`;
+    rememberExpanded(current);
+  }
+}
+
+function parentOf(abs) {
+  const sep = pathSepFor(abs);
+  const index = abs.lastIndexOf(sep);
+  return index > 0 ? abs.slice(0, index) : '';
+}
+
+function basename(abs) {
+  const sep = pathSepFor(abs);
+  return abs.replace(/[\\/]+$/, '').split(sep).pop() || abs;
+}
+
+function isChildOf(child, parent) {
+  return child !== parent && (child.startsWith(parent + '\\') || child.startsWith(parent + '/'));
+}
+
+function setStatus(text) {
+  if (el.status) {
+    el.status.textContent = text;
+    el.status.title = text;
+  }
+}
+
+function showLoading(text = '加载中…') {
+  if (el.loadingLabel) el.loadingLabel.textContent = text;
+  el.loadingOverlay?.classList.remove('hidden');
+  el.loadingOverlay?.setAttribute('aria-busy', 'true');
+}
+
+function hideLoading() {
+  el.loadingOverlay?.classList.add('hidden');
+  el.loadingOverlay?.setAttribute('aria-busy', 'false');
+}
+
+function startAction(text) {
+  setStatus(text);
+  showLoading(text);
+}
+
+function finishAction() {
+  hideLoading();
+}
+
+/** Compact relative time for commit rows ("3 天前"). Falls back to the raw value. */
+function formatWhen(value) {
+  if (!value) return '';
+  const t = Date.parse(value);
+  if (!Number.isFinite(t)) return String(value);
+  const diff = Date.now() - t;
+  const min = Math.round(diff / 60000);
+  if (min < 1) return '刚刚';
+  if (min < 60) return `${min} 分钟前`;
+  const hours = Math.round(min / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days} 天前`;
+  const d = new Date(t);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function setFileState(text, kind = '') {
+  el.fileState.textContent = text;
+  el.fileState.title = text;
+  el.dot.className = 'dot' + (kind ? ' ' + kind : '');
+}
+
+function openDialog({ title, message, okLabel, cancelLabel = '取消' }) {
+  el.overlayTitle.textContent = title;
+  el.overlayMsg.textContent = message;
+  el.overlayOk.textContent = okLabel;
+  el.overlayCancel.textContent = cancelLabel;
+  el.overlay.classList.remove('hidden');
+  el.overlayOk.focus();
+}
+
+function setSidebarCollapsed(collapsed) {
+  state.sidebarCollapsed = collapsed;
+  el.app.classList.toggle('sidebar-collapsed', collapsed);
+  el.expandSidebar.classList.toggle('hidden', !collapsed);
+  try {
+    localStorage.setItem(STORAGE_SIDEBAR, collapsed ? '1' : '0');
+  } catch {
+    /* iframe storage */
+  }
+  requestAnimationFrame(() => {
+    codeEditor?.editor?.layout?.();
+    termManager?.onWindowResize?.();
+  });
+}
+
+function afterEditorSidebarLayout() {
+  requestAnimationFrame(() => codeEditor?.editor?.layout?.());
+}
+
+function afterTerminalSidebarLayout() {
+  requestAnimationFrame(() => termManager?.onWindowResize?.());
+}
+
+function toast(message) {
+  el.toast.textContent = message;
+  el.toast.classList.add('show');
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2800);
+}
+
+/**
+ * Iframe 里原生 confirm 常不可用，用面板内对话框代替。
+ * @returns {Promise<boolean>} true = 放弃未保存
+ */
+function confirmDiscardUnsaved(fileLabel) {
+  return new Promise((resolve) => {
+    if (state.discardResolver) {
+      state.discardResolver(false);
+    }
+    state.discardResolver = resolve;
+    openDialog({
+      title: '放弃未保存的更改？',
+      message: `「${fileLabel}」有未保存的更改，继续操作会丢失这些修改。`,
+      okLabel: '放弃并继续',
+    });
+  });
+}
+
+function closeDiscardDialog(result) {
+  el.overlay.classList.add('hidden');
+  if (state.discardResolver) {
+    const resolve = state.discardResolver;
+    state.discardResolver = null;
+    resolve(result);
+  }
+}
+
+function repoKey(repoRoot) {
+  return normalizeAbs(repoRoot).toLowerCase();
+}
+
+function gitBadgeForAbs(git, abs) {
+  if (!git?.changes?.length) return '';
+  const key = normalizeAbs(abs).toLowerCase();
+  const hit = git.changes.find((c) => normalizeAbs(c.abs).toLowerCase() === key);
+  if (!hit) return '';
+  if (hit.index === '?' && hit.worktree === '?') return '未跟踪';
+  if (hit.index !== ' ' && hit.index !== '?') return '已暂存';
+  if (hit.worktree === 'M') return '已修改';
+  if (hit.worktree === 'D') return '已删除';
+  return '改动';
+}
+
+function badgeClass(label) {
+  if (label === '已暂存') return 'badge ok';
+  if (label === '未跟踪') return 'badge accent';
+  if (label === '已删除') return 'badge err';
+  return 'badge warn';
+}
+
+function scmPickSet(repoRoot) {
+  const k = repoKey(repoRoot);
+  if (!state.scmPick.has(k)) state.scmPick.set(k, new Set());
+  return state.scmPick.get(k);
+}
+
+function patchGitInGroups(repoRoot, snap) {
+  const key = repoKey(repoRoot);
+  for (const group of state.groups) {
+    for (const folderEntry of group.folders) {
+      if (folderEntry.git && repoKey(folderEntry.git.repoRoot) === key) {
+        folderEntry.git = {
+          repoRoot: snap.repoRoot || repoRoot,
+          branch: snap.branch,
+          changes: snap.changes ?? [],
+          dirtyCount: snap.dirtyCount ?? (snap.changes?.length ?? 0),
+        };
+      }
+    }
+  }
+}
+
+async function refreshGitRepo(repoRoot) {
+  const data = await callTool('git_status', { repoRoot });
+  patchGitInGroups(repoRoot, data);
+  renderTree();
+  // 仓库改动数变了，同步下拉里的红色数字。
+  renderProjectOptions();
+  syncProjectSelectLabel();
+}
+
+async function refreshGitForOpenFile() {
+  if (!state.openAbs) return;
+  const group = findGroupById(state.selectedProjectId);
+  if (!group) return;
+  for (const { git } of group.folders) {
+    if (!git) continue;
+    const root = normalizeAbs(git.repoRoot).toLowerCase();
+    const abs = normalizeAbs(state.openAbs).toLowerCase();
+    if (abs === root || abs.startsWith(`${root}\\`) || abs.startsWith(`${root}/`)) {
+      try {
+        await refreshGitRepo(git.repoRoot);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+  }
+}
+
+function formatSize(bytes) {
+  if (typeof bytes !== 'number') return '';
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function stagedChanges(changes) {
+  return (changes ?? []).filter((c) => c.index !== ' ' && c.index !== '?');
+}
+
+function unstagedChanges(changes) {
+  return (changes ?? []).filter((c) => {
+    if (c.index === '?' && c.worktree === '?') return true;
+    return c.worktree !== ' ' && c.worktree !== '?';
+  });
+}
+
+/** The diff view is rendered by diff2html; these options re-render from the cached payload. */
+function applyDiffDisplayOptions() {
+  syncDiffViewButtons();
+  if (state.viewMode !== 'diff' || !el.diffAllFiles) return;
+  if (state.diffAllContext) {
+    renderAllDiffFiles(state.diffAllContext);
+  } else if (state.lastDiffPayload && state.diffContext) {
+    const { repoRoot, abs } = state.diffContext;
+    renderFileDiff2Html(el.diffAllFiles, {
+      patch: state.lastDiffPayload.patch || '',
+      rel: relPathInRepo(repoRoot, abs),
+      abs,
+      added: state.lastDiffPayload.added,
+      removed: state.lastDiffPayload.removed,
+      skipped: state.lastDiffPayload.skipped,
+    }, diffRenderOptions());
+  }
+}
+
+function diffRenderOptions() {
+  return { sideBySide: state.diffSideBySide };
+}
+
+function syncDiffViewButtons() {
+  el.diffViewInline?.classList.toggle('active', !state.diffSideBySide);
+  el.diffViewSplit?.classList.toggle('active', state.diffSideBySide);
+}
+
+function clearDiffAll() {
+  if (el.diffAllFiles) el.diffAllFiles.replaceChildren();
+}
+
+function renderDiffStats(stats) {
+  if (!el.diffStats) return;
+  const ctx = state.diffAllContext;
+  if (ctx) {
+    const added = Number.isFinite(ctx.added) ? ctx.added : 0;
+    const removed = Number.isFinite(ctx.removed) ? ctx.removed : 0;
+    const count = ctx.files?.length ?? 0;
+    el.diffStats.className = 'diff-stats';
+    el.diffStats.innerHTML = `<span class="total">${count} 个文件</span> <span class="add">+${added}</span> <span class="del">−${removed}</span>`;
+    return;
+  }
+  const { added = 0, removed = 0 } = stats || {};
+  if (!added && !removed) {
+    el.diffStats.className = 'diff-stats mute';
+    el.diffStats.textContent = originalModifiedEqual() ? '内容一致' : '无改动';
+    return;
+  }
+  el.diffStats.className = 'diff-stats';
+  el.diffStats.innerHTML = `<span class="add">+${added}</span> <span class="del">−${removed}</span>`;
+}
+
+function originalModifiedEqual() {
+  const p = state.lastDiffPayload;
+  if (!p) return false;
+  return (p.original ?? '') === (p.modified ?? '');
+}
+
+function diffModeLabel(mode) {
+  if (mode === 'staged') return '暂存区';
+  if (mode === 'commit') return '提交';
+  return '工作区';
+}
+
+function relPathInRepo(repoRoot, abs) {
+  const root = normalizeAbs(repoRoot);
+  const target = normalizeAbs(abs);
+  if (target.toLowerCase() === root.toLowerCase()) return basename(abs);
+  const sep = pathSepFor(root);
+  const prefix = `${root}${sep}`;
+  if (target.startsWith(prefix)) return target.slice(prefix.length);
+  return basename(abs);
+}
+
+function updateDiffChrome(data, abs, mode) {
+  if (el.diffFileName) el.diffFileName.textContent = basename(abs);
+  if (el.diffFilePath) {
+    const rel = state.diffContext?.repoRoot
+      ? relPathInRepo(state.diffContext.repoRoot, abs)
+      : abs;
+    el.diffFilePath.textContent = rel;
+    el.diffFilePath.title = abs;
+  }
+  if (el.diffModeBadge) {
+    el.diffModeBadge.textContent = diffModeLabel(mode);
+    el.diffModeBadge.classList.remove('hidden');
+  }
+  renderDiffStats({
+    added: Number.isFinite(data.added) ? data.added : 0,
+    removed: Number.isFinite(data.removed) ? data.removed : 0,
+  });
+}
+
+function updatePaneTabs() {
+  const hasDiff = Boolean(state.openAbs);
+  el.tabEditor.classList.toggle('active', state.viewMode === 'editor');
+  el.tabDiff.classList.toggle('active', state.viewMode === 'diff');
+  el.tabHistory.classList.toggle('active', state.viewMode === 'history');
+  el.tabEditor.setAttribute('aria-selected', state.viewMode === 'editor' ? 'true' : 'false');
+  el.tabDiff.setAttribute('aria-selected', state.viewMode === 'diff' ? 'true' : 'false');
+  el.tabHistory.setAttribute('aria-selected', state.viewMode === 'history' ? 'true' : 'false');
+  el.tabDiff.disabled = !hasDiff && state.viewMode !== 'diff';
+  el.paneEditor.classList.toggle('hidden', state.viewMode !== 'editor');
+  el.paneDiff.classList.toggle('hidden', state.viewMode !== 'diff');
+  el.paneHistory.classList.toggle('hidden', state.viewMode !== 'history');
+}
+
+function updateSurfaceChrome() {
+  const isTerminal = state.surfaceMode === 'terminal';
+  el.modeEditor?.classList.toggle('active', !isTerminal);
+  el.modeTerminal?.classList.toggle('active', isTerminal);
+  el.modeEditor?.setAttribute('aria-selected', isTerminal ? 'false' : 'true');
+  el.modeTerminal?.setAttribute('aria-selected', isTerminal ? 'true' : 'false');
+  el.editorShell?.classList.toggle('hidden', isTerminal);
+  el.terminalShell?.classList.toggle('hidden', !isTerminal);
+  el.save?.classList.toggle('hidden', isTerminal);
+  el.newFile?.classList.toggle('hidden', isTerminal);
+  el.refresh?.classList.toggle('hidden', isTerminal);
+  el.historyRepoSelectWrap?.classList.toggle('hidden', isTerminal || state.viewMode !== 'history');
+  el.editorTopbar?.classList.toggle('hidden', isTerminal);
+  el.projectSelectWrap?.classList.toggle('hidden', isTerminal);
+  el.app?.classList.toggle('terminal-mode', isTerminal);
+  if (isTerminal) {
+    el.newFileBar?.classList.add('hidden');
+    void termManager?.onShow();
+    setStatus('PowerShell 终端');
+  } else {
+    termManager?.onHide();
+  }
+}
+
+function switchSurfaceMode(mode) {
+  if (state.surfaceMode === mode) return;
+  state.surfaceMode = mode;
+  updateSurfaceChrome();
+  if (mode === 'editor' && state.viewMode === 'history') {
+    updateHistoryRepoSelectVisibility();
+  }
+}
+
+function getDefaultTerminalCwd() {
+  const group = findGroupById(state.selectedProjectId);
+  if (!group?.folders?.length) return '';
+  const folder = group.folders[0].folder;
+  return folder || '';
+}
+
+function switchViewMode(mode) {
+  state.viewMode = mode;
+  if (mode !== 'history') {
+    el.historyRepos?.classList.add('hidden');
+    setHistoryRepoSelectOpen(false);
+    if (state.surfaceMode !== 'terminal') {
+      el.historyRepoSelectWrap?.classList.add('hidden');
+    }
+  } else {
+    updateHistoryRepoSelectVisibility();
+  }
+  updatePaneTabs();
+}
+
+function diffTabAvailable() {
+  if (!state.openAbs) return false;
+  return Boolean(findRepoRootForAbs(state.openAbs));
+}
+
+function findRepoRootForAbs(abs) {
+  const group = findGroupById(state.selectedProjectId);
+  if (!group) return '';
+  const target = normalizeAbs(abs).toLowerCase();
+  for (const { git } of group.folders) {
+    if (!git?.repoRoot) continue;
+    const root = normalizeAbs(git.repoRoot).toLowerCase();
+    if (target === root || target.startsWith(`${root}\\`) || target.startsWith(`${root}/`)) {
+      return git.repoRoot;
+    }
+  }
+  return '';
+}
+
+async function openAllGitDiff({ repoRoot, mode = 'worktree' }) {
+  if (!repoRoot) return;
+  clearDiffAll();
+  state.diffAllContext = null;
+  state.diffContext = null;
+  state.lastDiffPayload = null;
+  startAction('正在加载全部文件对比…');
+  try {
+    const data = await callTool('git_diff_all', { repoRoot, mode });
+    state.diffAllContext = { ...data, repoRoot, mode };
+    state.diffAllExpanded = new Set();
+    if (el.diffAllFiles) el.diffAllFiles.classList.add('hidden');
+    if (el.diffAllEmpty) el.diffAllEmpty.classList.add('hidden');
+    switchViewMode('diff');
+    if (el.diffAllFiles) el.diffAllFiles.classList.remove('hidden');
+    renderAllDiffFiles(data);
+    el.diffFileName.textContent = '全部改动';
+    el.diffFilePath.textContent = data.branch || '';
+    el.diffFilePath.title = repoRoot;
+    el.diffModeBadge.textContent = mode === 'staged' ? '暂存区' : '工作区';
+    el.diffModeBadge.classList.remove('hidden');
+    renderDiffStats({ added: 0, removed: 0 });
+    setFileState(`全部改动 · ${data.files?.length ?? 0} 个文件`);
+    setStatus(`${data.branch || 'HEAD'} · ${data.files?.length ?? 0} 个改动文件`);
+  } catch (error) {
+    toast(error.message || '无法加载全部对比');
+  } finally {
+    finishAction();
+  }
+}
+
+function diffFileKey(file) {
+  return (file.abs || file.rel || '').toLowerCase();
+}
+
+function renderAllDiffFiles(data) {
+  if (!el.diffAllFiles) return;
+  el.diffAllFiles.classList.remove('diff-single-view');
+  const files = data.files ?? [];
+  if (el.diffAllEmpty) el.diffAllEmpty.classList.toggle('hidden', files.length > 0);
+  if (!files.length) {
+    el.diffAllFiles.replaceChildren();
+    state.diffAllExpanded.clear();
+    return;
+  }
+  if (!state.diffAllExpanded.size) {
+    state.diffAllExpanded.add(diffFileKey(files[0]));
+  }
+  const accordion = document.createElement('div');
+  accordion.className = 'diff-accordion';
+  for (const file of files) {
+    const key = diffFileKey(file);
+    const item = document.createElement('div');
+    item.className = 'diff-acc-item' + (state.diffAllExpanded.has(key) ? ' expanded' : '');
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'diff-acc-head';
+    const chev = document.createElement('span');
+    chev.className = 'diff-acc-chevron ic-slot';
+    chev.dataset.icon = 'chevron-right';
+    const name = document.createElement('span');
+    name.className = 'diff-acc-name';
+    name.textContent = file.rel || basename(file.abs || '');
+    name.title = file.abs || '';
+    const stats = document.createElement('span');
+    stats.className = 'diff-acc-stats';
+    stats.innerHTML = '<span class="add">+' + (file.added ?? 0) + '</span> <span class="del">−' + (file.removed ?? 0) + '</span>';
+    head.append(chev, name, stats);
+    const body = document.createElement('div');
+    body.className = 'diff-acc-body';
+    const renderBody = () => {
+      if (body.dataset.rendered) return;
+      renderFileDiffBody(body, file, diffRenderOptions());
+      body.dataset.rendered = '1';
+    };
+    head.addEventListener('click', () => {
+      const nowExpanded = item.classList.toggle('expanded');
+      if (nowExpanded) {
+        state.diffAllExpanded.add(key);
+        renderBody();
+      } else {
+        state.diffAllExpanded.delete(key);
+      }
+    });
+    if (state.diffAllExpanded.has(key)) renderBody();
+    item.append(head, body);
+    accordion.append(item);
+  }
+  el.diffAllFiles.replaceChildren(accordion);
+  hydrateIcons(accordion);
+}
+
+async function openGitDiff({ repoRoot, abs, mode = 'worktree', commit }) {
+  if (!repoRoot || !abs) return;
+  clearDiffAll();
+  state.diffAllContext = null;
+  if (el.diffAllFiles) el.diffAllFiles.classList.add('hidden');
+  if (el.diffAllEmpty) el.diffAllEmpty.classList.add('hidden');
+  startAction('正在加载对比…');
+  try {
+    const payload = { repoRoot, abs, mode };
+    if (mode === 'commit' && commit) payload.commit = commit;
+    const data = await callTool('git_diff', payload);
+    state.diffContext = { repoRoot, abs, mode, commit: commit ?? '' };
+    state.lastDiffPayload = data;
+    switchViewMode('diff');
+    // 单文件对比也用 diff2html 渲染 git 原生 patch。
+    if (el.diffAllFiles) el.diffAllFiles.classList.remove('hidden');
+    updateDiffChrome(data, abs, mode);
+    renderFileDiff2Html(el.diffAllFiles, {
+      patch: data.patch || '',
+      rel: relPathInRepo(repoRoot, abs),
+      abs,
+      added: data.added,
+      removed: data.removed,
+      skipped: data.skipped,
+    }, diffRenderOptions());
+    setFileState(`对比 · ${basename(abs)}`);
+    setStatus(`对比 ${relPathInRepo(repoRoot, abs)}`);
+  } catch (error) {
+    toast(error.message || '无法加载对比');
+  } finally {
+    finishAction();
+  }
+}
+
+async function openHistoryForRepo(repoRoot) {
+  if (!repoRoot) return;
+  // 先切换视图并显示即时反馈，再异步加载（避免 MCP 冷启动时看似无响应）。
+  state.historyRepo = repoRoot;
+  switchViewMode('history');
+  setFileState(`提交历史 · ${basename(repoRoot)}`);
+  startAction('正在读取提交历史…');
+  el.historyFiles.replaceChildren();
+  el.historyPatch.textContent = '';
+  el.historyList.replaceChildren();
+  const loading = document.createElement('div');
+  loading.className = 'hint';
+  loading.textContent = '正在加载提交历史…';
+  el.historyList.append(loading);
+  try {
+    const data = await callTool('git_log', { repoRoot, limit: 80 });
+    state.historyCommits = data.commits ?? [];
+    state.selectedCommit = '';
+    renderHistoryRepos();
+    renderHistoryList();
+    setStatus(`${state.historyCommits.length} 条提交`);
+    if (state.historyCommits.length) {
+      await selectHistoryCommit(state.historyCommits[0].hash);
+    }
+  } catch (error) {
+    toast(error.message || '读取历史失败');
+  } finally {
+    finishAction();
+  }
+}
+
+function setHistoryRepoSelectOpen(open) {
+  if (!el.historyRepoSelectList) return;
+  el.historyRepoSelectList.classList.toggle('open', open);
+  el.historyRepoSelectBtn?.setAttribute('aria-expanded', String(open));
+}
+
+function syncHistoryRepoSelectLabel() {
+  if (!el.historyRepoSelectLabel) return;
+  const repos = state.historyRepos?.length ? state.historyRepos : collectHistoryRepos();
+  const active = repos.find((r) => pathEquals(r.repoRoot, state.historyRepo));
+  const label = active?.label || basename(state.historyRepo) || '仓库';
+  el.historyRepoSelectLabel.textContent = label;
+  el.historyRepoSelectLabel.title = state.historyRepo || label;
+}
+
+function renderHistoryRepoSelectOptions() {
+  if (!el.historyRepoSelectList) return;
+  const list = el.historyRepoSelectList;
+  list.replaceChildren();
+  const repos = state.historyRepos?.length ? state.historyRepos : collectHistoryRepos();
+  for (const repo of repos) {
+    const selected = pathEquals(repo.repoRoot, state.historyRepo);
+    const row = document.createElement('div');
+    row.className = 'select-option';
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(selected));
+    row.dataset.repoRoot = repo.repoRoot;
+    row.title = repo.repoRoot;
+
+    const name = document.createElement('span');
+    name.className = 'opt-name';
+    name.textContent = repo.label;
+
+    if (selected) row.append(iconEl('check', 'ic-sm'));
+    row.append(name);
+    list.append(row);
+  }
+}
+
+function updateHistoryRepoSelectVisibility() {
+  if (!el.historyRepoSelectWrap) return;
+  const repos = collectHistoryRepos();
+  const show = state.viewMode === 'history' && repos.length > 0;
+  el.historyRepoSelectWrap.classList.toggle('hidden', !show);
+  if (el.historyRepoSelectBtn) el.historyRepoSelectBtn.disabled = repos.length <= 1;
+  if (show) {
+    syncHistoryRepoSelectLabel();
+    renderHistoryRepoSelectOptions();
+  } else {
+    setHistoryRepoSelectOpen(false);
+  }
+}
+
+function renderHistoryRepos() {
+  const repos = collectHistoryRepos();
+  state.historyRepos = repos;
+  el.historyRepos?.classList.add('hidden');
+  el.historyRepos?.replaceChildren();
+  updateHistoryRepoSelectVisibility();
+}
+
+function collectHistoryRepos() {
+  const group = findGroupById(state.selectedProjectId);
+  const folders = group?.folders ?? [];
+  const seen = new Map();
+  const add = (folderEntry, index) => {
+    const git = folderEntry?.git;
+    if (!git?.repoRoot) return;
+    const key = normalizeAbs(git.repoRoot).toLowerCase();
+    if (seen.has(key)) return;
+    const folderName = basename(folderEntry.folder || git.repoRoot) || `文件夹 ${index + 1}`;
+    seen.set(key, {
+      repoRoot: git.repoRoot,
+      folder: folderEntry.folder || git.repoRoot,
+      label: folderName,
+    });
+  };
+  folders.forEach(add);
+  if (!seen.size) {
+    for (const g of state.groups ?? []) {
+      (g.folders ?? []).forEach(add);
+    }
+  }
+  if (state.historyRepo && !seen.has(normalizeAbs(state.historyRepo).toLowerCase())) {
+    seen.set(normalizeAbs(state.historyRepo).toLowerCase(), {
+      repoRoot: state.historyRepo,
+      folder: state.historyRepo,
+      label: basename(state.historyRepo) || '仓库',
+    });
+  }
+  return [...seen.values()];
+}
+
+function preferredHistoryRepo() {
+  const repos = collectHistoryRepos();
+  if (!repos.length) return '';
+  if (state.openAbs) {
+    const hit = repos.find((r) => {
+      const root = normalizeAbs(r.repoRoot).toLowerCase();
+      const abs = normalizeAbs(state.openAbs).toLowerCase();
+      return abs === root || abs.startsWith(`${root}\\`) || abs.startsWith(`${root}/`);
+    });
+    if (hit) return hit.repoRoot;
+  }
+  return repos[0].repoRoot;
+}
+function renderHistoryList() {
+  el.historyList.replaceChildren();
+  if (!state.historyCommits.length) {
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = '暂无提交';
+    el.historyList.append(hint);
+    el.historyMeta.textContent = '该仓库尚无提交记录';
+    return;
+  }
+  for (const c of state.historyCommits) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'history-item';
+    if (c.hash === state.selectedCommit) btn.classList.add('active');
+    const subject = document.createElement('span');
+    subject.className = 'subject';
+    subject.textContent = c.subject || '(no message)';
+    subject.title = c.subject || '';
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    const hash = document.createElement('span');
+    hash.className = 'hash';
+    hash.textContent = (c.hash || '').slice(0, 7);
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = c.author || '';
+    const when = document.createElement('span');
+    when.textContent = formatWhen(c.date);
+    when.title = c.date || '';
+    meta.append(hash, who, when);
+    btn.append(subject, meta);
+    btn.addEventListener('click', () => void selectHistoryCommit(c.hash));
+    el.historyList.append(btn);
+  }
+}
+
+async function selectHistoryCommit(hash) {
+  if (!state.historyRepo || !hash) return;
+  state.selectedCommit = hash;
+  renderHistoryList();
+  startAction('正在读取提交详情…');
+  el.historyFiles.replaceChildren();
+  el.historyPatch.textContent = '';
+  const loading = document.createElement('div');
+  loading.className = 'hint';
+  loading.textContent = '正在加载提交详情…';
+  el.historyFiles.append(loading);
+  try {
+    const info = await callTool('git_show', { repoRoot: state.historyRepo, commit: hash });
+    const short = (info.hash || hash).slice(0, 7);
+    el.historyMeta.innerHTML = `
+      <strong>${escapeHtml(info.subject || '')}</strong>
+      <span class="sub">
+        <span class="hash">${escapeHtml(short)}</span>
+        <span>${escapeHtml(info.author || '')}</span>
+        <span title="${escapeHtml(info.date || '')}">${escapeHtml(formatWhen(info.date))}</span>
+      </span>`;
+    el.historyPatch.textContent = info.patch || '';
+    renderHistoryFiles(info, hash);
+    setStatus(`提交 ${short}`);
+  } catch (error) {
+    toast(error.message || '读取提交失败');
+  } finally {
+    renderHistoryRepos();
+    finishAction();
+  }
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderHistoryFiles(info, commit) {
+  el.historyFiles.replaceChildren();
+  const files = info.files ?? [];
+  if (!files.length) {
+    const empty = document.createElement('div');
+    empty.className = 'hint';
+    empty.style.padding = '4px 14px';
+    empty.textContent = '无文件列表';
+    el.historyFiles.append(empty);
+    return;
+  }
+  for (const f of files) {
+    const row = document.createElement('div');
+    row.className = 'history-file';
+    row.title = `查看该文件的改动：${f.path}`;
+    const st = document.createElement('span');
+    const letter = (f.status || '?').slice(0, 1);
+    st.className = `status${letter === 'A' ? ' added' : letter === 'D' ? ' deleted' : ''}`;
+    st.textContent = letter === 'A' ? '新增' : letter === 'D' ? '删除' : letter === 'M' ? '修改' : '改动';
+    const name = document.createElement('span');
+    name.className = 'path';
+    name.textContent = f.path;
+    row.append(st, name);
+    row.addEventListener('click', () => {
+      const abs = pathJoinRepo(state.historyRepo, f.path);
+      void openGitDiff({ repoRoot: state.historyRepo, abs, mode: 'commit', commit });
+    });
+    el.historyFiles.append(row);
+  }
+}
+
+function pathJoinRepo(repoRoot, rel) {
+  const sep = pathSepFor(repoRoot);
+  return normalizeAbs(`${repoRoot}${sep}${rel.replace(/\//g, sep)}`);
+}
+
+async function populateBranchSelect(select, repoRoot, currentBranch) {
+  select.disabled = true;
+  try {
+    const data = await callTool('git_branches', { repoRoot });
+    select.replaceChildren();
+    const current = data.current || currentBranch;
+    for (const b of data.branches ?? []) {
+      const opt = document.createElement('option');
+      opt.value = b.name;
+      opt.textContent = b.name;
+      if (b.name === current) opt.selected = true;
+      select.append(opt);
+    }
+  } catch {
+    const opt = document.createElement('option');
+    opt.value = currentBranch;
+    opt.textContent = currentBranch;
+    select.append(opt);
+  } finally {
+    select.disabled = false;
+  }
+}
+
+function confirmCheckout(repoRoot, branch, current) {
+  state.checkoutPending = { repoRoot, branch };
+  state.revertTarget = '';
+  openDialog({
+    title: '切换分支',
+    message: `将切换到「${branch}」。未提交的本地改动可能导致切换失败。`,
+    okLabel: '切换分支',
+  });
+}
+
+async function runCheckoutIfPending() {
+  const pending = state.checkoutPending;
+  state.checkoutPending = null;
+  if (!pending) return;
+  startAction('正在切换分支…');
+  try {
+    await callTool('git_checkout', { repoRoot: pending.repoRoot, branch: pending.branch });
+    toast(`已切换到 ${pending.branch}`);
+    await loadAll(true);
+    await refreshGitRepo(pending.repoRoot);
+    if (state.viewMode === 'history' && state.historyRepo === pending.repoRoot) {
+      await openHistoryForRepo(pending.repoRoot);
+    }
+  } catch (error) {
+    toast(error.message || '切换分支失败');
+  } finally {
+    finishAction();
+  }
+}
+
+async function scmStagePaths(repoRoot, paths) {
+  if (!paths.length) return;
+  startAction('正在暂存…');
+  try {
+    await callTool('git_stage', { repoRoot, paths });
+    toast(`已暂存 ${paths.length} 个文件`);
+    await refreshGitRepo(repoRoot);
+  } catch (error) {
+    toast(error.message || '暂存失败');
+  } finally {
+    finishAction();
+  }
+}
+
+async function scmUnstagePaths(repoRoot, paths) {
+  if (!paths.length) return;
+  startAction('正在取消暂存…');
+  try {
+    await callTool('git_unstage', { repoRoot, paths });
+    toast(`已取消暂存 ${paths.length} 个文件`);
+    await refreshGitRepo(repoRoot);
+  } catch (error) {
+    toast(error.message || '取消暂存失败');
+  } finally {
+    finishAction();
+  }
+}
+
+function scmActionButton(iconName, title, onClick, extraClass = '') {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = extraClass;
+  btn.innerHTML = icon(iconName, 'ic-sm');
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+/** Icon button with a visible text label (used for the SCM action grid). */
+function scmLabeledButton(iconName, label, title, onClick, extraClass = '') {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = extraClass;
+  btn.innerHTML = `${icon(iconName, 'ic-sm')}<span>${label}</span>`;
+  btn.title = title;
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function appendScmChangeRow(wrap, git, ch) {
+  const isStaged = ch.index !== ' ' && ch.index !== '?';
+  const isUntracked = ch.index === '?' && ch.worktree === '?';
+  const row = document.createElement('div');
+  row.className = 'scm-change';
+  const lab = document.createElement('label');
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.title = '勾选后可直接暂存或提交';
+  const pick = scmPickSet(git.repoRoot);
+  cb.checked = pick.has(ch.abs);
+  cb.addEventListener('change', () => {
+    if (cb.checked) pick.add(ch.abs);
+    else pick.delete(ch.abs);
+  });
+  const badge = document.createElement('span');
+  const b = gitBadgeForAbs(git, ch.abs) || '改动';
+  badge.className = badgeClass(b);
+  badge.textContent = b;
+  const pathSpan = document.createElement('span');
+  pathSpan.className = 'path';
+  pathSpan.textContent = basename(ch.abs);
+  pathSpan.title = ch.abs;
+  pathSpan.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (ch.kind !== 'deleted' && ch.worktree !== 'D') void openFile(ch.abs);
+  });
+  lab.append(cb, badge, pathSpan);
+
+  const actions = document.createElement('span');
+  actions.className = 'scm-row-actions';
+  if (isStaged) {
+    actions.append(scmActionButton('minus', '取消暂存', () => void scmUnstagePaths(git.repoRoot, [ch.abs])));
+    actions.append(scmActionButton('git-compare-arrows', '暂存区对比', () => void openGitDiff({
+      repoRoot: git.repoRoot, abs: ch.abs, mode: 'staged',
+    })));
+  } else {
+    actions.append(scmActionButton('plus', '暂存', () => void scmStagePaths(git.repoRoot, [ch.abs])));
+    if (ch.worktree !== 'D' && ch.kind !== 'deleted') {
+      actions.append(scmActionButton('git-compare-arrows', '工作区对比', () => void openGitDiff({
+        repoRoot: git.repoRoot, abs: ch.abs, mode: 'worktree',
+      })));
+    }
+  }
+  if (!isUntracked) {
+    actions.append(scmActionButton('undo-2', '丢弃改动', () => confirmGitRevert(ch.abs), 'danger'));
+  }
+  row.append(lab, actions);
+  wrap.append(row);
+}
+
+function markDirty() {
+  if (!state.openAbs) return;
+  if (state.loadingDoc) return;
+  if (!state.dirty) {
+    state.dirty = true;
+    state.conflicted = false;
+    el.save.disabled = false;
+    setFileState(`${basename(state.openAbs)} · 未保存`, 'dirty');
+    setStatus('有未保存的更改 · Ctrl+S 保存');
+  }
+}
+
+/* ------------------------------------------------------------------ MCP */
+
+async function callTool(name, args = {}) {
+  const result = await app.callServerTool({ name, arguments: args });
+  if (result?.isError) {
+    const msg = (result.content || []).map((c) => c.text || '').filter(Boolean).join('\n');
+    const error = new Error(msg || '工具调用失败');
+    error.result = result;
+    throw error;
+  }
+  const sc = result?.structuredContent;
+  if (sc && typeof sc === 'object' && (
+    'content' in sc || 'groups' in sc || 'abs' in sc || 'commits' in sc
+    || 'original' in sc || 'repoRoot' in sc || 'patch' in sc
+    || 'sessions' in sc || 'chunks' in sc || 'session' in sc || 'face' in sc || 'folders' in sc
+  )) {
+    return sc;
+  }
+  if (name === 'read_file') {
+    throw new Error('服务端未返回文件内容（可能被宿主截断，请缩小文件或重试）');
+  }
+  return sc ?? {};
+}
+
+function findGroupById(id) {
+  return state.groups.find((g) => g.id === id);
+}
+
+function isAbsInProject(abs, group) {
+  if (!group) return false;
+  for (const { folder } of group.folders) {
+    const sep = pathSepFor(folder);
+    const root = normalizeAbs(folder);
+    const target = normalizeAbs(abs);
+    if (target === root || target.startsWith(`${root}${sep}`)) return true;
+  }
+  return false;
+}
+
+function isAbsInSelectedProject(abs) {
+  const g = findGroupById(state.selectedProjectId);
+  return isAbsInProject(abs, g);
+}
+
+/**
+ * Pick default project: host workspace overlap, then localStorage, then first.
+ */
+function pickDefaultProjectId(groups) {
+  if (!groups.length) return '';
+  const host = app.getHostContext?.() || {};
+  const hints = [];
+  for (const key of [
+    host.workspacePath,
+    host.workspaceFolder,
+    host.cwd,
+    host.rootPath,
+    typeof host.workspace === 'string' ? host.workspace : host.workspace?.path,
+  ]) {
+    if (typeof key === 'string' && key.trim()) hints.push(normalizeAbs(key));
+  }
+  for (const h of hints) {
+    const hit = groups.find((g) => g.folders.some((f) => {
+      const folder = normalizeAbs(f.folder);
+      return h === folder || h.startsWith(`${folder}${pathSepFor(f.folder)}`);
+    }));
+    if (hit) return hit.id;
+  }
+  try {
+    const saved = localStorage.getItem(STORAGE_PROJECT);
+    if (saved && groups.some((g) => g.id === saved)) return saved;
+  } catch {
+    /* iframe storage */
+  }
+  return groups[0].id;
+}
+
+/** 某项目（含其所有文件夹）的待提交改动数：同一仓库只计一次，避免共用文件夹重复累加。 */
+function projectDirtyCount(group) {
+  if (!group?.folders?.length) return 0;
+  const seen = new Set();
+  let total = 0;
+  for (const { git } of group.folders) {
+    if (!git?.repoRoot) continue;
+    const key = repoKey(git.repoRoot);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    total += git.dirtyCount ?? git.changes?.length ?? 0;
+  }
+  return total;
+}
+
+/** 只写红色数字；0 个改动时不显示。 */
+function setCountText(node, count) {
+  const n = Number.isFinite(count) ? count : 0;
+  node.textContent = n > 0 ? String(n) : '';
+  node.classList.toggle('hidden', n <= 0);
+  node.title = n > 0 ? `${n} 个改动` : '';
+}
+
+function syncProjectSelectLabel() {
+  const active = findGroupById(state.selectedProjectId);
+  el.projectSelectLabel.textContent = active ? active.name : '无项目';
+  setCountText(el.projectSelectCount, active ? projectDirtyCount(active) : 0);
+}
+
+function renderProjectOptions() {
+  const list = el.projectSelectList;
+  const wasOpen = list.classList.contains('open');
+  list.replaceChildren();
+  if (!state.groups.length) {
+    const empty = document.createElement('div');
+    empty.className = 'select-option';
+    empty.textContent = '无项目';
+    list.append(empty);
+    return;
+  }  for (const g of state.groups) {
+    const count = projectDirtyCount(g);
+    const row = document.createElement('div');
+    row.className = 'select-option';
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(g.id === state.selectedProjectId));
+    row.dataset.projectId = g.id;
+
+    const name = document.createElement('span');
+    name.className = 'opt-name';
+    name.textContent = g.name;
+
+    const num = document.createElement('span');
+    num.className = 'badge err';
+    setCountText(num, count);
+
+    if (g.id === state.selectedProjectId) row.append(iconEl('check', 'ic-sm'));
+
+    row.append(name, num);
+    list.append(row);
+  }
+  list.classList.toggle('open', wasOpen);
+}
+
+function setProjectSelectOpen(open) {
+  el.projectSelectList.classList.toggle('open', open);
+  el.projectSelectBtn.setAttribute('aria-expanded', String(open));
+}
+
+function populateProjectSelect() {
+  const btn = el.projectSelectBtn;
+  if (!state.groups.length) {
+    state.selectedProjectId = '';
+    el.projectSelectLabel.textContent = '无项目';
+    setCountText(el.projectSelectCount, 0);
+    el.projectSelectList.replaceChildren();
+    setProjectSelectOpen(false);
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  const prev = state.selectedProjectId;
+  const next = prev && state.groups.some((g) => g.id === prev)
+    ? prev
+    : pickDefaultProjectId(state.groups);
+  state.selectedProjectId = next;
+  renderProjectOptions();
+  syncProjectSelectLabel();
+}
+
+function closeEditorPane() {
+  state.openAbs = '';
+  state.version = '';
+  state.dirty = false;
+  state.conflicted = false;
+  state.saving = false;
+  el.save.disabled = true;
+  setEditorValue('', { silent: true });
+  el.code.classList.add('hidden');
+  el.empty.classList.remove('hidden');
+  setFileState('未选择文件');
+  if (state.viewMode !== 'history') {
+    switchViewMode('editor');
+  }
+}
+
+function renderTree() {
+  el.tree.replaceChildren();
+
+  if (!state.groups.length) {
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = '没有找到 Antigravity 项目。请先在 Antigravity 中创建项目。';
+    el.tree.append(hint);
+    return;
+  }
+
+  const group = findGroupById(state.selectedProjectId);
+  if (!group) {
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = '请从上方下拉框选择一个项目。';
+    el.tree.append(hint);
+    return;
+  }
+
+  group.folders.forEach(({ folder, items, git }, index) => {
+    // Each registered folder gets its own block so shared folders stay distinguishable.
+    const block = document.createElement('div');
+    block.className = 'folder-block';
+    const isExpanded = isExpandedPath(folder);
+    const rootRow = makeRow({
+      abs: folder,
+      type: 'directory',
+      label: basename(folder),
+      depth: 0,
+      isExpanded,
+      isRoot: true,
+      gitBadge: git?.dirtyCount ? String(git.dirtyCount) : '',
+      onClick: () => toggleFolder(folder),
+    });
+    block.append(rootRow);
+
+    if (isExpanded) {
+      if (git?.repoRoot) block.append(buildScmPanel(git));
+      renderItems(items, folder, 1, git, block);
+    }
+    el.tree.append(block);
+  });
+}
+
+function renderItems(items, rootFolder, baseDepth, git, parent) {
+  const sep = pathSepFor(rootFolder);
+  for (const item of items) {
+    if (!item.abs.startsWith(`${rootFolder}${sep}`) && !normalizeAbs(item.abs).toLowerCase().startsWith(normalizeAbs(rootFolder).toLowerCase() + sep.toLowerCase())) continue;
+    const rel = item.abs.slice(rootFolder.length + 1);
+    const depth = baseDepth + rel.split(/[\\/]/).length - 1;
+    if (!isItemVisible(item.abs, rootFolder)) continue;
+
+    const isExpanded = item.type === 'directory' ? isExpandedPath(item.abs) : false;
+    const badge = item.type === 'file' && git ? gitBadgeForAbs(git, item.abs) : '';
+    const row = makeRow({
+      abs: item.abs,
+      type: item.type,
+      label: basename(item.abs),
+      depth,
+      isExpanded,
+      gitBadge: badge,
+      onClick: item.type === 'directory'
+        ? () => toggleFolder(item.abs)
+        : () => openFile(item.abs),
+    });
+    parent.append(row);
+  }
+}
+
+function isItemVisible(abs, rootFolder) {
+  const sep = pathSepFor(rootFolder);
+  const rel = abs.slice(rootFolder.length + 1);
+  const parts = rel.split(/[\\/]/);
+  let current = normalizeAbs(rootFolder);
+  for (let index = 0; index < parts.length - 1; index++) {
+    current = `${current}${sep}${parts[index]}`;
+    if (!isExpandedPath(current)) return false;
+  }
+  return true;
+}
+
+function makeRow({ abs, type, label, depth, isExpanded, onClick, gitBadge = '', isRoot = false }) {
+  const row = document.createElement('div');
+  row.className = `tree-row ${type === 'directory' ? 'dir' : 'file'}${isRoot ? ' root' : ''}`;
+  row.setAttribute('role', 'treeitem');
+  row.tabIndex = 0;
+  row.style.paddingLeft = `${4 + depth * 14}px`;
+  row.title = abs;
+
+  if (type === 'directory') {
+    const twist = document.createElement('span');
+    twist.className = 'twist';
+    twist.append(iconEl('chevron-right'));
+    row.append(twist);
+    row.setAttribute('aria-expanded', String(isExpanded));
+  } else {
+    // Keep file names aligned with directory names one level up.
+    const spacer = document.createElement('span');
+    spacer.className = 'twist';
+    row.append(spacer);
+  }
+
+  const kind = document.createElement('span');
+  kind.className = 'kind';
+  kind.append(iconEl(
+    type === 'directory'
+      ? (isExpanded ? 'folder-open' : (isRoot ? 'folder-git-2' : 'folder'))
+      : fileIconName(label),
+  ));
+
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.textContent = label;
+
+  row.append(kind, name);
+
+  if (gitBadge) {
+    const badge = document.createElement('span');
+    badge.className = isRoot ? 'badge warn' : badgeClass(gitBadge);
+    badge.textContent = gitBadge;
+    badge.title = isRoot
+      ? `${gitBadge} 个改动`
+      : gitBadge;
+    row.append(badge);
+  }
+
+  if (type === 'file' && pathEquals(abs, state.openAbs)) {
+    row.setAttribute('aria-selected', 'true');
+  }
+
+  row.addEventListener('click', (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    onClick();
+  });
+  row.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onClick();
+    }
+  });
+
+  return row;
+}
+
+function buildScmPanel(git) {
+  const key = repoKey(git.repoRoot);
+  const expanded = state.scmExpanded.has(key);
+  const wrap = document.createElement('div');
+  wrap.className = `scm-block${expanded ? ' expanded' : ''}`;
+
+  const head = document.createElement('div');
+  head.className = 'scm-head';
+  const titleBtn = document.createElement('button');
+  titleBtn.type = 'button';
+  titleBtn.className = 'scm-toggle';
+  titleBtn.setAttribute('aria-expanded', String(expanded));
+  titleBtn.title = expanded ? '收起源代码管理' : '展开源代码管理';
+  titleBtn.innerHTML = `${icon('chevron-right', 'ic-sm')}<span class="label">源代码管理</span>`;
+  const dirty = git.dirtyCount ?? git.changes?.length ?? 0;
+  if (dirty) {
+    const count = document.createElement('span');
+    count.className = 'badge warn';
+    count.textContent = String(dirty);
+    count.title = `${dirty} 个改动`;
+    titleBtn.append(count);
+  }
+  titleBtn.addEventListener('click', () => {
+    if (state.scmExpanded.has(key)) state.scmExpanded.delete(key);
+    else state.scmExpanded.add(key);
+    renderTree();
+  });
+  const branchSelect = document.createElement('select');
+  branchSelect.className = 'scm-branch';
+  branchSelect.title = `当前分支：${git.branch || '未知'}（选择以切换）`;
+  branchSelect.setAttribute('aria-label', '分支');
+  branchSelect.addEventListener('change', () => {
+    const next = branchSelect.value;
+    const prev = git.branch;
+    branchSelect.value = prev;
+    if (next && next !== prev) confirmCheckout(git.repoRoot, next, prev);
+  });
+  void populateBranchSelect(branchSelect, git.repoRoot, git.branch);
+  head.append(titleBtn, branchSelect);
+  wrap.append(head);
+
+  const body = document.createElement('div');
+  body.className = 'scm-body';
+  wrap.append(body);
+
+  if (expanded) {
+    const msg = document.createElement('input');
+    msg.className = 'scm-msg';
+    msg.type = 'text';
+    msg.placeholder = '提交说明';
+    msg.setAttribute('aria-label', '提交说明');
+    msg.value = state.scmMessage.get(key) ?? '';
+    msg.addEventListener('input', () => state.scmMessage.set(key, msg.value));
+
+    const actions = document.createElement('div');
+    actions.className = 'scm-actions';
+    actions.append(
+      scmLabeledButton('plus', '暂存所选', '暂存勾选的文件', () => void scmStageSelected(git.repoRoot)),
+      scmLabeledButton('git-commit-horizontal', '提交', '提交已暂存的更改（勾选的文件会先暂存）', () => void scmCommit(git.repoRoot), 'primary'),
+      scmLabeledButton('download', '拉取', '从远端拉取', () => void scmPull(git.repoRoot)),
+      scmLabeledButton('upload', '推送', '推送到远端', () => void scmPush(git.repoRoot)),
+      scmLabeledButton('history', '历史', '查看提交历史', () => void openHistoryForRepo(git.repoRoot)),
+      scmLabeledButton('git-compare-arrows', '全部对比', '查看仓库所有未提交改动', () => void openAllGitDiff({ repoRoot: git.repoRoot, mode: 'worktree' })),
+    );
+    body.append(msg, actions);
+
+    const changes = git.changes ?? [];
+    if (!changes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'hint';
+      empty.style.padding = '8px 2px 2px';
+      empty.textContent = '工作区干净，没有未提交的改动';
+      body.append(empty);
+    } else {
+      const staged = stagedChanges(changes);
+      const unstaged = unstagedChanges(changes);
+      if (staged.length) {
+        const title = document.createElement('div');
+        title.className = 'scm-section-title';
+        title.textContent = `已暂存 ${staged.length}`;
+        body.append(title);
+        for (const ch of staged) appendScmChangeRow(body, git, ch);
+      }
+      if (unstaged.length) {
+        const title = document.createElement('div');
+        title.className = 'scm-section-title';
+        title.textContent = `未暂存 ${unstaged.length}`;
+        body.append(title);
+        for (const ch of unstaged) appendScmChangeRow(body, git, ch);
+      }
+    }
+  }
+
+  return wrap;
+}
+
+async function scmStageSelected(repoRoot) {
+  const paths = [...scmPickSet(repoRoot)];
+  if (!paths.length) {
+    toast('请先勾选要暂存的文件。');
+    return;
+  }
+  startAction('正在暂存…');
+  try {
+    await callTool('git_stage', { repoRoot, paths });
+    toast(`已暂存 ${paths.length} 个文件`);
+    await refreshGitRepo(repoRoot);
+  } catch (error) {
+    toast(error.message || '暂存失败');
+  } finally {
+    finishAction();
+  }
+}
+
+async function scmCommit(repoRoot) {
+  const key = repoKey(repoRoot);
+  const message = (state.scmMessage.get(key) ?? '').trim();
+  if (!message) {
+    toast('请填写提交说明。');
+    return;
+  }
+  const paths = [...scmPickSet(repoRoot)];
+  startAction('正在提交…');
+  try {
+    if (paths.length) await callTool('git_stage', { repoRoot, paths });
+    await callTool('git_commit', { repoRoot, message });
+    state.scmMessage.set(key, '');
+    scmPickSet(repoRoot).clear();
+    toast('提交完成');
+    await loadAll(true);
+    await refreshGitRepo(repoRoot);
+  } catch (error) {
+    toast(error.message || '提交失败');
+  } finally {
+    finishAction();
+  }
+}
+
+async function scmPull(repoRoot) {
+  startAction('正在拉取…');
+  try {
+    await callTool('git_pull', { repoRoot });
+    toast('拉取完成');
+    await loadAll(true);
+    await refreshGitRepo(repoRoot);
+  } catch (error) {
+    toast(error.message || '拉取失败');
+  } finally {
+    finishAction();
+  }
+}
+
+async function scmPush(repoRoot) {
+  startAction('正在推送…');
+  try {
+    await callTool('git_push', { repoRoot });
+    toast('推送完成');
+    await refreshGitRepo(repoRoot);
+  } catch (error) {
+    toast(error.message || '推送失败');
+  } finally {
+    finishAction();
+  }
+}
+
+function confirmGitRevert(abs) {
+  state.revertTarget = abs;
+  openDialog({
+    title: '丢弃改动？',
+    message: `「${basename(abs)}」将恢复为最近一次提交的内容，此操作无法撤销。`,
+    okLabel: '丢弃改动',
+  });
+}
+
+async function runGitRevertIfPending() {
+  const abs = state.revertTarget;
+  state.revertTarget = '';
+  if (!abs) return;
+  try {
+    await callTool('git_revert', { abs });
+    toast(`已撤销：${basename(abs)}`);
+    if (state.openAbs === abs) {
+      const doc = await callTool('read_file', { abs });
+      applyDocToEditor(abs, doc.content);
+      state.version = doc.version;
+      state.dirty = false;
+    }
+    await loadAll(true);
+  } catch (error) {
+    toast(error.message || '撤销失败');
+  }
+}
+
+function toggleFolder(abs) {
+  if (isExpandedPath(abs)) {
+    const key = normalizeAbs(abs).toLowerCase();
+    for (const entry of [...state.expanded]) {
+      const ek = normalizeAbs(entry).toLowerCase();
+      if (ek === key || ek.startsWith(`${key}\\`) || ek.startsWith(`${key}/`)) {
+        state.expanded.delete(entry);
+      }
+    }
+  } else {
+    rememberExpanded(abs);
+  }
+  renderTree();
+}
+
+/* ------------------------------------------------------------------ loading */
+
+async function loadAll(quiet = false) {
+  if (!quiet) setStatus('正在读取项目…');
+  try {
+    const data = await callTool('load_all');
+    state.groups = data.groups ?? [];
+    for (const g of state.groups) {
+      for (const f of g.folders) {
+        if (f.git?.dirtyCount > 0 && f.git.repoRoot) {
+          state.scmExpanded.add(repoKey(f.git.repoRoot));
+        }
+      }
+    }
+    populateProjectSelect();
+    renderTree();
+    const fileCount = state.groups.reduce(
+      (sum, g) => sum + g.folders.reduce(
+        (s, f) => s + f.items.filter((i) => i.type === 'file').length,
+        0,
+      ),
+      0,
+    );
+    const active = findGroupById(state.selectedProjectId);
+    const activeFiles = active
+      ? active.folders.reduce(
+        (s, f) => s + f.items.filter((i) => i.type === 'file').length,
+        0,
+      )
+      : 0;
+    setStatus(
+      active
+        ? `${active.name} · ${activeFiles} 个文件（共 ${state.groups.length} 个项目 / ${fileCount} 个文件）`
+        : `${state.groups.length} 个项目 · ${fileCount} 个可编辑文件`,
+    );
+  } catch (error) {
+    setStatus('读取项目失败');
+    if (!quiet) toast(error.message || '读取项目失败');
+  }
+}
+
+/* ------------------------------------------------------------------ editor */
+
+function applyDocToEditor(abs, content) {
+  state.loadingDoc = true;
+  try {
+    setEditorValue(content ?? '', { silent: true });
+    try {
+      codeEditor.setLanguageForPath(abs);
+    } catch {
+      /* plain text fallback */
+    }
+    codeEditor.scrollTop();
+  } finally {
+    state.loadingDoc = false;
+  }
+}
+
+async function openFile(abs) {
+  if (abs === state.openAbs) return;
+
+  if (state.dirty) {
+    const ok = await confirmDiscardUnsaved(basename(state.openAbs));
+    if (!ok) {
+      toast('请先保存（Ctrl+S）或确认放弃未保存内容后再切换文件。');
+      return;
+    }
+    state.dirty = false;
+    el.save.disabled = true;
+  }
+
+  setStatus('正在打开文件…');
+  try {
+    expandPathTo(abs);
+    const doc = await callTool('read_file', { abs });
+    if (typeof doc.content !== 'string') {
+      throw new Error('未收到文件内容');
+    }
+    state.openAbs = doc.abs;
+    state.version = doc.version;
+    state.dirty = false;
+    state.conflicted = false;
+    applyDocToEditor(doc.abs, doc.content);
+    switchViewMode('editor');
+    el.code.classList.remove('hidden');
+    el.empty.classList.add('hidden');
+    el.save.disabled = true;
+    setFileState(basename(doc.abs), 'saved');
+    setStatus(`${doc.abs} · ${formatSize(doc.bytes)} · UTF-8`);
+    renderTree();
+    codeEditor.focus();
+  } catch (error) {
+    setStatus('打开文件失败');
+    toast(error.message || '无法打开此文件');
+  }
+}
+
+/* ------------------------------------------------------- quick open (Ctrl+P) */
+
+const QUICK_OPEN_LIMIT = 60;
+
+/** 跨项目展开为扁平文件列表（共享文件夹只保留一份）。 */
+function quickOpenIndex() {
+  const out = [];
+  const seen = new Set();
+  for (const group of state.groups ?? []) {
+    for (const folderEntry of group.folders ?? []) {
+      const root = normalizeAbs(folderEntry.folder);
+      for (const item of folderEntry.items ?? []) {
+        if (item.type !== 'file') continue;
+        const abs = normalizeAbs(item.abs);
+        const key = abs.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const rel = abs.length > root.length + 1 ? abs.slice(root.length + 1) : basename(abs);
+        out.push({
+          abs: item.abs,
+          label: basename(abs),
+          rel: rel.replace(/\\/g, '/'),
+          projectId: group.id,
+          project: group.name,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** 子序列模糊匹配（类似 VS Code 的打分）；不匹配返回 null。 */
+function fuzzyMatch(text, query) {
+  const target = text.toLowerCase();
+  const needle = query.toLowerCase();
+  if (!needle) return { score: 0, hits: [] };
+  const hits = [];
+  let score = 0;
+  let cursor = 0;
+  let prev = -2;
+  for (const ch of needle) {
+    const found = target.indexOf(ch, cursor);
+    if (found === -1) return null;
+    if (found === prev + 1) score += 6;
+    else score += 1;
+    if (found === 0) score += 9;
+    else if (/[\\/._\-\s]/.test(target[found - 1])) score += 5;
+    score -= Math.min(found - cursor, 5) * 0.5;
+    hits.push(found);
+    prev = found;
+    cursor = found + 1;
+  }
+  return { score: score - text.length * 0.01, hits };
+}
+
+function appendMatchHighlight(target, text, hits) {
+  if (!hits.length) {
+    target.textContent = text;
+    return;
+  }
+  const marked = new Set(hits);
+  let run = '';
+  let runMarked = false;
+  const flush = () => {
+    if (!run) return;
+    if (runMarked) {
+      const mark = document.createElement('span');
+      mark.className = 'qo-hit';
+      mark.textContent = run;
+      target.append(mark);
+    } else {
+      target.append(run);
+    }
+    run = '';
+  };
+  [...text].forEach((ch, index) => {
+    const isMarked = marked.has(index);
+    if (isMarked !== runMarked) {
+      flush();
+      runMarked = isMarked;
+    }
+    run += ch;
+  });
+  flush();
+}
+
+function quickOpenFilter(query) {
+  const q = query.trim();
+  if (!q) {
+    // 空查询按路径列出全部文件，行为可预期。
+    return state.quickOpenAll
+      .slice()
+      .sort((a, b) => a.rel.localeCompare(b.rel))
+      .slice(0, QUICK_OPEN_LIMIT)
+      .map((entry) => ({ entry, score: 0, nameHit: null, pathHit: null }));
+  }
+  const scored = [];
+  for (const entry of state.quickOpenAll) {
+    const nameHit = fuzzyMatch(entry.label, q);
+    const pathHit = nameHit ? null : fuzzyMatch(entry.rel, q);
+    if (!nameHit && !pathHit) continue;
+    const score = (nameHit ? nameHit.score + 100 : 0) + (pathHit ? pathHit.score : 0);
+    scored.push({ entry, score, nameHit, pathHit });
+  }
+  scored.sort((a, b) => b.score - a.score
+    || a.entry.rel.length - b.entry.rel.length
+    || a.entry.rel.localeCompare(b.entry.rel));
+  return scored.slice(0, QUICK_OPEN_LIMIT);
+}
+
+function setQuickOpenActive(index) {
+  const count = state.quickOpenResults.length;
+  if (!count) return;
+  state.quickOpenActive = Math.max(0, Math.min(index, count - 1));
+  const rows = el.quickOpenList.querySelectorAll('.quick-open-row');
+  rows.forEach((row, i) => {
+    const active = i === state.quickOpenActive;
+    row.classList.toggle('active', active);
+    row.setAttribute('aria-selected', String(active));
+    if (active) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function renderQuickOpen() {
+  const results = quickOpenFilter(el.quickOpenInput.value);
+  state.quickOpenResults = results;
+  state.quickOpenActive = Math.min(state.quickOpenActive, Math.max(results.length - 1, 0));
+  el.quickOpenList.replaceChildren();
+
+  if (!results.length) {
+    const empty = document.createElement('div');
+    empty.className = 'quick-open-empty';
+    empty.textContent = state.quickOpenAll.length ? '没有匹配的文件' : '没有可打开的文件';
+    el.quickOpenList.append(empty);
+  } else {
+    results.forEach(({ entry, nameHit, pathHit }, index) => {
+      const row = document.createElement('div');
+      row.className = `quick-open-row${index === state.quickOpenActive ? ' active' : ''}`;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(index === state.quickOpenActive));
+      row.title = entry.abs;
+
+      const kind = document.createElement('span');
+      kind.className = 'quick-open-kind';
+      kind.append(iconEl(fileIconName(entry.label)));
+
+      const name = document.createElement('span');
+      name.className = 'quick-open-name';
+      appendMatchHighlight(name, entry.label, nameHit?.hits ?? []);
+
+      const path = document.createElement('span');
+      path.className = 'quick-open-path';
+      appendMatchHighlight(path, entry.rel, pathHit?.hits ?? []);
+
+      const project = document.createElement('span');
+      project.className = 'quick-open-project';
+      project.textContent = entry.project;
+
+      row.append(kind, name, path, project);
+      row.addEventListener('mousemove', () => {
+        if (state.quickOpenActive !== index) setQuickOpenActive(index);
+      });
+      row.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        void acceptQuickOpen(index);
+      });
+      el.quickOpenList.append(row);
+    });
+  }
+
+  el.quickOpenCount.textContent = results.length
+    ? `${results.length} / ${state.quickOpenAll.length}`
+    : '';
+}
+
+function moveQuickOpen(delta) {
+  setQuickOpenActive(state.quickOpenActive + delta);
+}
+
+function openQuickOpen() {
+  if (!el.quickOpen) return;
+  if (!el.quickOpen.classList.contains('hidden')) {
+    el.quickOpenInput.select();
+    return;
+  }
+  // 每次打开都重建索引，保证新建/删除文件后结果是最新的。
+  state.quickOpenAll = quickOpenIndex();
+  state.quickOpenResults = [];
+  state.quickOpenActive = 0;
+  el.quickOpenInput.value = '';
+  el.quickOpen.classList.remove('hidden');
+  renderQuickOpen();
+  el.quickOpenInput.focus();
+}
+
+function closeQuickOpen(returnFocus = true) {
+  if (!el.quickOpen || el.quickOpen.classList.contains('hidden')) return;
+  el.quickOpen.classList.add('hidden');
+  el.quickOpenInput.value = '';
+  state.quickOpenResults = [];
+  if (returnFocus) codeEditor?.focus();
+}
+
+async function acceptQuickOpen(index) {
+  const pick = state.quickOpenResults[index]?.entry;
+  if (!pick) return;
+  closeQuickOpen(false);
+  if (pathEquals(pick.abs, state.openAbs)) {
+    codeEditor?.focus();
+    return;
+  }
+  if (state.dirty) {
+    const ok = await confirmDiscardUnsaved(basename(state.openAbs));
+    if (!ok) {
+      toast('请先保存（Ctrl+S）或确认放弃未保存内容后再切换文件。');
+      return;
+    }
+    state.dirty = false;
+    el.save.disabled = true;
+  }
+  // 目标文件可能属于另一个项目，先把项目切过去，左侧树才有对应节点。
+  if (pick.projectId && pick.projectId !== state.selectedProjectId) {
+    state.selectedProjectId = pick.projectId;
+    try {
+      localStorage.setItem(STORAGE_PROJECT, pick.projectId);
+    } catch {
+      /* iframe storage */
+    }
+    populateProjectSelect();
+    renderTree();
+  }
+  await openFile(pick.abs);
+}
+
+async function saveCurrentFile() {
+  if (!state.openAbs || !state.dirty) return;
+  if (state.conflicted) {
+    toast('文件已被外部修改，请先刷新再保存。');
+    return;
+  }
+  if (state.saving) return;
+
+  state.saving = true;
+  el.save.disabled = true;
+  setFileState(`${basename(state.openAbs)} · 保存中…`, 'dirty');
+
+  try {
+    const doc = await callTool('save_file', {
+      abs: state.openAbs,
+      content: editorValue(),
+      expectedVersion: state.version,
+    });
+    state.version = doc.version;
+    state.dirty = false;
+    state.conflicted = false;
+    setFileState(basename(doc.abs), 'saved');
+    setStatus(`${doc.abs} · ${formatSize(doc.bytes)} · 已保存`);
+    await refreshGitForOpenFile();
+  } catch (error) {
+    state.conflicted = true;
+    setFileState(`${basename(state.openAbs)} · 冲突`, 'error');
+    setStatus('外部修改冲突 · 请刷新');
+    toast(error.message || '保存失败');
+    el.save.disabled = false;
+  } finally {
+    state.saving = false;
+  }
+}
+
+/* ------------------------------------------------------------------ events */
+
+async function onProjectSelectChange(nextId) {
+  if (!nextId || nextId === state.selectedProjectId) {
+    setProjectSelectOpen(false);
+    return;
+  }
+
+  if (state.dirty) {
+    toast('有未保存的更改，无法切换项目。请先 Ctrl+S 保存。');
+    setProjectSelectOpen(false);
+    syncProjectSelectLabel();
+    renderProjectOptions();
+    return;
+  }
+
+  if (state.openAbs) {
+    closeEditorPane();
+  }
+
+  state.selectedProjectId = nextId;
+  try {
+    localStorage.setItem(STORAGE_PROJECT, nextId);
+  } catch {
+    /* ignore */
+  }
+  renderProjectOptions();
+  syncProjectSelectLabel();
+  setProjectSelectOpen(false);
+  renderTree();
+  const active = findGroupById(nextId);
+  if (active) {
+    setStatus(`已切换到 ${active.name}`);
+  }
+  if (state.viewMode === 'history') {
+    renderHistoryRepos();
+    const repo = preferredHistoryRepo();
+    if (repo) void openHistoryForRepo(repo);
+  }
+}
+
+/* ---------------------------------------------------------- quick open UI */
+
+el.quickOpenInput?.addEventListener('input', () => {
+  state.quickOpenActive = 0;
+  renderQuickOpen();
+});
+
+el.quickOpenInput?.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    moveQuickOpen(1);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveQuickOpen(-1);
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    setQuickOpenActive(0);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    setQuickOpenActive(state.quickOpenResults.length - 1);
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    void acceptQuickOpen(state.quickOpenActive);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closeQuickOpen();
+  }
+});
+
+el.quickOpen?.addEventListener('mousedown', (event) => {
+  if (event.target === el.quickOpen) closeQuickOpen();
+});
+
+// 编辑器内的 Ctrl+P 由 Monaco 命令处理；这里覆盖焦点在侧栏/按钮上的情况。
+document.addEventListener('keydown', (event) => {
+  const mod = event.ctrlKey || event.metaKey;
+  if (!mod || event.altKey || event.shiftKey) return;
+  if (event.key !== 'p' && event.key !== 'P') return;
+  if (state.surfaceMode !== 'editor') return;
+  if (!el.quickOpen.classList.contains('hidden')) return;
+  event.preventDefault();
+  openQuickOpen();
+});
+
+el.projectSelectBtn.addEventListener('click', () => {
+  if (el.projectSelectBtn.disabled) return;
+  const open = !el.projectSelectList.classList.contains('open');
+  // 每次展开都按当前 git 数据重绘，红色数字始终是最新的。
+  if (open) renderProjectOptions();
+  setProjectSelectOpen(open);
+});
+
+el.projectSelectList.addEventListener('click', (event) => {
+  const row = event.target.closest('.select-option');
+  if (!row?.dataset.projectId) return;
+  void onProjectSelectChange(row.dataset.projectId);
+});
+
+el.projectSelectWrap.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    setProjectSelectOpen(false);
+    el.projectSelectBtn.focus();
+  }
+});
+
+/* 点击外部收起下拉。 */
+document.addEventListener('mousedown', (event) => {
+  if (!el.projectSelectList.classList.contains('open')) return;
+  if (el.projectSelectWrap.contains(event.target)) return;
+  setProjectSelectOpen(false);
+});
+
+el.historyRepoSelectBtn?.addEventListener('click', () => {
+  if (el.historyRepoSelectBtn.disabled) return;
+  const open = !el.historyRepoSelectList?.classList.contains('open');
+  if (open) renderHistoryRepoSelectOptions();
+  setHistoryRepoSelectOpen(open);
+});
+
+el.historyRepoSelectList?.addEventListener('click', (event) => {
+  const row = event.target.closest('.select-option');
+  if (!row?.dataset.repoRoot) return;
+  const next = row.dataset.repoRoot;
+  setHistoryRepoSelectOpen(false);
+  if (pathEquals(next, state.historyRepo)) return;
+  void openHistoryForRepo(next);
+});
+
+el.historyRepoSelectWrap?.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    setHistoryRepoSelectOpen(false);
+    el.historyRepoSelectBtn?.focus();
+  }
+});
+
+document.addEventListener('mousedown', (event) => {
+  if (!el.historyRepoSelectList?.classList.contains('open')) return;
+  if (el.historyRepoSelectWrap?.contains(event.target)) return;
+  setHistoryRepoSelectOpen(false);
+});
+
+el.overlayOk.addEventListener('click', async () => {
+  if (state.checkoutPending) {
+    el.overlay.classList.add('hidden');
+    await runCheckoutIfPending();
+    return;
+  }
+  if (state.revertTarget) {
+    el.overlay.classList.add('hidden');
+    await runGitRevertIfPending();
+    return;
+  }
+  closeDiscardDialog(true);
+});
+el.overlayCancel.addEventListener('click', () => {
+  if (state.checkoutPending) {
+    state.checkoutPending = null;
+    el.overlayOk.textContent = '放弃未保存并继续';
+    el.overlay.classList.add('hidden');
+    return;
+  }
+  if (state.revertTarget) {
+    state.revertTarget = '';
+    el.overlayOk.textContent = '放弃未保存并继续';
+    el.overlay.classList.add('hidden');
+    return;
+  }
+  closeDiscardDialog(false);
+});
+
+el.tabEditor.addEventListener('click', () => {
+  if (state.viewMode === 'editor') return;
+  switchViewMode('editor');
+});
+el.tabDiff.addEventListener('click', () => {
+  if (!state.openAbs) {
+    toast('请先从左侧选择一个文件。');
+    return;
+  }
+  const repoRoot = findRepoRootForAbs(state.openAbs);
+  if (!repoRoot) {
+    toast('当前文件不在 Git 仓库中，无法对比。');
+    return;
+  }
+  switchViewMode('diff');
+  void openGitDiff({ repoRoot, abs: state.openAbs, mode: 'worktree' });
+});
+el.modeEditor?.addEventListener('click', () => {
+  if (state.surfaceMode === 'editor') return;
+  switchSurfaceMode('editor');
+});
+
+el.modeTerminal?.addEventListener('click', () => {
+  if (state.surfaceMode === 'terminal') return;
+  switchSurfaceMode('terminal');
+});
+
+el.tabHistory.addEventListener('click', () => {
+  const repo = preferredHistoryRepo();
+  switchViewMode('history');
+  if (!repo) {
+    el.historyMeta.textContent = '当前项目文件夹不在 Git 仓库中，或 Git 信息尚未加载。';
+    el.historyList.replaceChildren();
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = '未检测到 Git 仓库';
+    el.historyList.append(hint);
+    toast('当前项目文件夹不在 Git 仓库中。');
+    return;
+  }
+  void openHistoryForRepo(repo);
+});
+el.diffClose.addEventListener('click', () => {
+  if (state.openAbs) switchViewMode('editor');
+  else if (state.historyRepo) switchViewMode('history');
+  else switchViewMode('editor');
+});
+
+el.diffViewInline?.addEventListener('click', () => {
+  state.diffSideBySide = false;
+  applyDiffDisplayOptions();
+});
+
+el.diffViewSplit?.addEventListener('click', () => {
+  state.diffSideBySide = true;
+  applyDiffDisplayOptions();
+});
+
+el.collapseSidebar?.addEventListener('click', () => setSidebarCollapsed(true));
+el.expandSidebar?.addEventListener('click', () => setSidebarCollapsed(false));
+
+function repoFromSelectedProject() {
+  const group = findGroupById(state.selectedProjectId);
+  if (!group) return '';
+  for (const { git } of group.folders) {
+    if (git?.repoRoot) return git.repoRoot;
+  }
+  return '';
+}
+
+/** 兜底：扫描所有项目里任意 Git 仓库（首次点击历史、SCM 尚未加载时用）。 */
+function findAnyGitRepo() {
+  for (const group of state.groups ?? []) {
+    for (const { git } of group.folders ?? []) {
+      if (git?.repoRoot) return git.repoRoot;
+    }
+  }
+  return '';
+}
+
+el.save.addEventListener('click', () => saveCurrentFile());
+
+for (const btn of document.querySelectorAll('[data-settings-open]')) {
+  btn.addEventListener('click', () => openSettings());
+}
+
+el.refresh.addEventListener('click', async () => {
+  if (state.dirty) {
+    const ok = await confirmDiscardUnsaved(basename(state.openAbs));
+    if (!ok) {
+      toast('未刷新：请先保存或放弃未保存的更改。');
+      return;
+    }
+    state.dirty = false;
+    el.save.disabled = true;
+  }
+  await loadAll();
+  if (state.openAbs) {
+    try {
+      const doc = await callTool('read_file', { abs: state.openAbs });
+      state.version = doc.version;
+      state.dirty = false;
+      state.conflicted = false;
+      applyDocToEditor(doc.abs, doc.content);
+      el.save.disabled = true;
+      setFileState(basename(doc.abs), 'saved');
+    } catch {
+      /* file may have been deleted */
+    }
+  }
+});
+
+el.newFile.addEventListener('click', () => {
+  el.newFileBar.classList.toggle('hidden');
+  if (!el.newFileBar.classList.contains('hidden')) {
+    const sep = state.openAbs ? pathSepFor(state.openAbs) : '\\';
+    const suggestion = state.openAbs
+      ? `${parentOf(state.openAbs)}${sep}new-file.txt`
+      : '';
+    el.newFilePath.value = suggestion;
+    el.newFilePath.focus();
+  }
+});
+
+el.newFileCancel.addEventListener('click', () => el.newFileBar.classList.add('hidden'));
+
+el.newFilePath.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    createFile();
+  }
+  if (e.key === 'Escape') el.newFileBar.classList.add('hidden');
+});
+
+el.newFileCreate.addEventListener('click', () => createFile());
+
+async function createFile() {
+  const abs = el.newFilePath.value.trim();
+  if (!abs) {
+    toast('请填写文件的绝对路径。');
+    return;
+  }
+  if (state.dirty) {
+    const ok = await confirmDiscardUnsaved(basename(state.openAbs));
+    if (!ok) return;
+    state.dirty = false;
+    el.save.disabled = true;
+  }
+  try {
+    const doc = await callTool('create_file', { abs, content: '' });
+    state.openAbs = doc.abs;
+    state.version = doc.version;
+    state.dirty = false;
+    applyDocToEditor(doc.abs, doc.content);
+    el.code.classList.remove('hidden');
+    el.empty.classList.add('hidden');
+    el.save.disabled = true;
+    el.newFileBar.classList.add('hidden');
+    setFileState(basename(doc.abs), 'saved');
+    setStatus(`已创建 ${doc.abs}`);
+    toast(`已创建 ${basename(doc.abs)}`);
+    await loadAll(true);
+    renderTree();
+    codeEditor.focus();
+  } catch (error) {
+    toast(error.message || '创建文件失败');
+  }
+}
+
+/* ------------------------------------------------------------------ host */
+
+function syncAppearance(ctx) {
+  if (!ctx) return;
+  try {
+    if (ctx.theme) applyDocumentTheme(ctx.theme);
+  } catch {
+    /* older SDK */
+  }
+  try {
+    if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables, document.documentElement);
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (ctx.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
+  } catch {
+    /* ignore */
+  }
+  if (ctx.theme === 'dark' || ctx.theme === 'light') {
+    document.documentElement.dataset.theme = ctx.theme;
+  }
+  // 宿主主题变化后重新施加插件设置：强制浅/深色时插件颜色必须盖过宿主变量。
+  noteHostTheme(ctx.theme);
+  applyAppearance();
+  // 统一刷新 Monaco 主题与字体（必须在 host 变量注入之后）。
+  refreshMonacoAppearance();
+  // diff2html 的配色跟随当前主题重绘。
+  applyDiffDisplayOptions();
+  termManager?.applyTheme();
+}
+
+app.onhostcontextchanged = (ctx) => syncAppearance(ctx);
+
+app.ontoolinput = () => {};
+app.ontoolresult = () => {};
+
+/* ------------------------------------------------------------------ boot */
+
+function initEditor() {
+  codeEditor = createCodeEditor(el.editorMount, {
+    onChange: markDirty,
+    onSave: saveCurrentFile,
+    onQuickOpen: openQuickOpen,
+  });
+}
+
+function hideBootScreen() {
+  document.body.classList.add('boot-ready');
+  if (el.bootScreen) {
+    el.bootScreen.setAttribute('aria-busy', 'false');
+  }
+}
+
+async function boot() {
+  hydrateIcons();
+  applyStoredSidebarWidths();
+  applyAppearance();
+  bindSettingsStorage({
+    load: async () => (await callTool('settings_load'))?.settings ?? null,
+    save: (settings) => callTool('settings_save', { settings }),
+  });
+  initSettingsPanel({
+    onApply: () => {
+      refreshMonacoAppearance();
+      applyDiffDisplayOptions();
+      termManager?.applyTheme();
+      termManager?.onWindowResize?.();
+    },
+    onPersistResult: (persisted) => {
+      toast(persisted ? '设置已应用' : '设置已应用，但未能保存到磁盘');
+    },
+    getTerminalInfo: () => termManager?.getFontInfo?.(),
+  });
+  try {
+    setSidebarCollapsed(localStorage.getItem(STORAGE_SIDEBAR) === '1');
+  } catch {
+    /* iframe storage */
+  }
+  await preloadEditorFont();
+  initEditor();
+  syncDiffViewButtons();
+  updatePaneTabs();
+  updateSurfaceChrome();
+  setStatus('正在连接 Sidebench…');
+  try {
+    await app.connect();
+    setDiagReporter((payload) => {
+      void callTool('client_diag', { payload }).catch(() => {});
+    });
+    // 本地文件里的设置优先于本次会话的默认值。
+    if (await hydrateSettings()) {
+      applyAppearance();
+      refreshMonacoAppearance();
+      applyDiffDisplayOptions();
+    }
+    syncAppearance(app.getHostContext?.());
+    termManager = createTerminalManager({
+      callTool,
+      els: {
+        terminalList: el.terminalList,
+        terminalSubTabs: el.terminalSubTabs,
+        terminalStage: el.terminalStage,
+        terminalNewBtn: el.terminalNewBtn,
+        terminalNewBtnSide: el.terminalNewBtnSide,
+      },
+      onStatus: setStatus,
+      onActionStart: startAction,
+      onActionEnd: finishAction,
+    });
+    initSidebarResize(() => state.sidebarCollapsed, {
+      editor: afterEditorSidebarLayout,
+      terminal: afterTerminalSidebarLayout,
+    });
+    await loadAll();
+    hideBootScreen();
+  } catch (error) {
+    hideBootScreen();
+    setStatus('Sidebench 连接失败');
+    toast(error?.message || '请确认 MCP 服务已启动。');
+  }
+}
+
+void boot();

@@ -1,0 +1,1047 @@
+/**
+ * Sidebench MCP server — file tree, editor, terminal and Git for Antigravity projects.
+ *
+ * Design: no "current workspace" concept. The editor shows ALL folders from
+ * every Antigravity project, grouped by project name. Files are addressed by
+ * their absolute OS path; the sandbox check verifies that the path falls under
+ * one of the known project folders.
+ */
+
+import { readFile, writeFile, mkdir, readdir, stat, realpath, rename } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import {
+  assertRepoAllowed,
+  gitCommit,
+  gitPull,
+  gitPush,
+  gitRevertWorktree,
+  gitStage,
+  gitStatusSnapshot,
+  gitTopLevel,
+  gitUnstage,
+  gitFileDiffSides,
+  gitDiffNumstat,
+  gitUnifiedPatch,
+  gitAllDiffSides,
+  gitLog,
+  gitShowCommit,
+  gitListBranches,
+  gitCheckout,
+} from './git.mjs';
+import {
+  createTerminalSession,
+  listTerminalSessions,
+  terminalWrite,
+  terminalRead,
+  terminalResize,
+  terminalClose,
+} from './terminal.mjs';
+import { readPwshTerminalFont } from './terminal-font.mjs';
+import { buildUniqueTerminalFolders, normalizeTerminalFolderKey } from './terminal-folders.mjs';
+
+const HTML_PATH = fileURLToPath(new URL('../dist/app.html', import.meta.url));
+const UI_URI = 'ui://antigravity-sidebench/app.html';
+const MAX_TEXT_BYTES = 1_000_000;
+const IGNORED_NAMES = new Set([
+  '.git', 'node_modules', '.next', '.nuxt', '.turbo',
+  'dist', 'build', 'coverage',
+  '.venv', 'venv', '__pycache__',
+  '.idea', '.vscode',
+]);
+const TEXT_EXTENSIONS = new Set([
+  '.txt', '.md', '.mdx',
+  '.json', '.jsonc', '.json5', '.yaml', '.yml', '.toml', '.ini',
+  '.env', '.example',
+  '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.vue', '.svelte',
+  '.html', '.css', '.scss', '.less', '.svg', '.xml',
+  '.py', '.pyi', '.go', '.rs', '.java', '.kt',
+  '.c', '.h', '.cpp', '.hpp', '.cs', '.php', '.rb',
+  '.sh', '.ps1', '.bat', '.sql', '.graphql', '.gql', '.proto',
+  '.lock',
+]);
+
+/* ------------------------------------------------------------------ settings */
+
+const SETTINGS_MAX_BYTES = 64 * 1024;
+
+/** 面板设置目录：SIDEBENCH_DATA_DIR 优先，否则用各平台的用户数据目录。 */
+function userDataDir() {
+  const override = process.env.SIDEBENCH_DATA_DIR?.trim();
+  if (override) return override;
+  const home = process.env.USERPROFILE || process.env.HOME || '';
+  if (process.platform === 'win32') {
+    const base = process.env.APPDATA || (home ? path.join(home, 'AppData', 'Roaming') : '');
+    return base ? path.join(base, 'antigravity-sidebench') : '';
+  }
+  if (process.platform === 'darwin') {
+    return home ? path.join(home, 'Library', 'Application Support', 'antigravity-sidebench') : '';
+  }
+  const base = process.env.XDG_CONFIG_HOME || (home ? path.join(home, '.config') : '');
+  return base ? path.join(base, 'antigravity-sidebench') : '';
+}
+
+function settingsFilePath() {
+  const dir = userDataDir();
+  return dir ? path.join(dir, 'settings.json') : '';
+}
+
+/** 读取已保存的面板设置；文件不存在时返回 null。 */
+async function readStoredSettings() {
+  const file = settingsFilePath();
+  if (!file) return null;
+  let raw;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (Buffer.byteLength(raw) > SETTINGS_MAX_BYTES) throw new Error('设置文件过大');
+  const parsed = JSON.parse(raw);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+}
+
+/** 原子写入（临时文件 + rename），避免半写状态。 */
+async function writeStoredSettings(settings) {
+  const file = settingsFilePath();
+  if (!file) throw new Error('无法确定设置存储目录');
+  const body = `${JSON.stringify(settings, null, 2)}\n`;
+  if (Buffer.byteLength(body) > SETTINGS_MAX_BYTES) throw new Error('设置数据过大');
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, body, 'utf8');
+  await rename(tmp, file);
+  return file;
+}
+
+/* ------------------------------------------------------------------ diagnostics */
+
+const DIAG_MAX_BYTES = 256 * 1024;
+
+/** 追加一条面板诊断记录；超过上限时只保留最近 40 条。 */
+async function appendClientDiag(payload) {
+  const dir = userDataDir();
+  if (!dir) throw new Error('无法确定日志目录');
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, 'diag.jsonl');
+  let existing = '';
+  try {
+    existing = await readFile(file, 'utf8');
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  let next = `${existing}${JSON.stringify({ at: new Date().toISOString(), ...payload })}\n`;
+  if (Buffer.byteLength(next) > DIAG_MAX_BYTES) {
+    next = `${next.trim().split('\n').slice(-40).join('\n')}\n`;
+  }
+  await writeFile(file, next, 'utf8');
+  return file;
+}
+
+/* ------------------------------------------------------------------ projects */
+
+function projectsDir() {
+  const home = process.env.USERPROFILE || process.env.HOME;
+  return home ? path.join(home, '.gemini', 'config', 'projects') : '';
+}
+
+/**
+ * Returns every Antigravity project with its folder list.
+ * Projects are sorted by name; each project lists all its registered folders.
+ */
+async function loadProjects() {
+  const dir = projectsDir();
+  if (!dir) return [];
+
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const projects = [];
+
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const filePath = path.join(dir, entry.name);
+    try {
+      const raw = JSON.parse(await readFile(filePath, 'utf8'));
+      const folders = [];
+
+      for (const resource of raw?.projectResources?.resources ?? []) {
+        const uri = resource?.folderUri ?? resource?.gitFolder?.folderUri;
+        if (!uri?.startsWith('file:')) continue;
+        try {
+          const folder = await realpath(fileURLToPath(uri));
+          if ((await stat(folder)).isDirectory()) {
+            folders.push(folder);
+          }
+        } catch { /* moved or deleted */ }
+      }
+
+      if (!folders.length) continue;
+
+      projects.push({
+        id: raw?.id ?? entry.name.replace(/\.json$/, ''),
+        name: raw?.name || path.basename(folders[0]),
+        folders,
+      });
+    } catch { /* malformed file */ }
+  }
+
+  projects.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  return projects;
+}
+
+/* ----------------------------------------------------------------- file tree */
+
+async function listFolder(folder) {
+  const result = [];
+
+  async function visit(dir, depth) {
+    if (depth > 12 || result.length >= 6000) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) =>
+      a.isDirectory() === b.isDirectory()
+        ? a.name.localeCompare(b.name)
+        : a.isDirectory() ? -1 : 1,
+    );
+    for (const entry of entries) {
+      if (result.length >= 6000) break;
+      if (IGNORED_NAMES.has(entry.name) || entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        result.push({ abs: full, type: 'directory' });
+        await visit(full, depth + 1);
+      } else if (entry.isFile() && isTextCandidate(entry.name)) {
+        try {
+          const info = await stat(full);
+          if (info.size > MAX_TEXT_BYTES) continue;
+          // Do not read file bodies while building the tree (avoids skipping
+          // locked/unreadable files and speeds up load_all).
+          result.push({ abs: full, type: 'file', size: info.size });
+        } catch { /* skip */ }
+      }
+    }
+  }
+
+  await visit(folder, 0);
+  return result;
+}
+
+function isTextCandidate(name) {
+  const lower = name.toLowerCase();
+  return TEXT_EXTENSIONS.has(path.extname(lower)) || path.extname(lower) === '';
+}
+
+/* ------------------------------------------------------- path / sandbox util */
+
+function hash(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+/**
+ * Verify that `absPath` is within one of the project folders.
+ * Returns the resolved path if safe, throws otherwise.
+ */
+async function safeAbsPath(absPath, allowedRoots, { mustExist = false } = {}) {
+  if (!path.isAbsolute(absPath)) {
+    throw new Error('请提供绝对路径。');
+  }
+
+  let realTarget;
+  try {
+    realTarget = await realpath(absPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    if (mustExist) throw new Error('文件不存在，可能已被移动或删除。');
+    // Not yet existing: check the nearest existing ancestor.
+    let ancestor = path.dirname(absPath);
+    while (true) {
+      try {
+        const realAncestor = await realpath(ancestor);
+        if (!allowedRoots.some((r) => realAncestor === r || realAncestor.startsWith(`${r}${path.sep}`))) {
+          throw new Error('路径超出了所有项目文件夹的范围。');
+        }
+        return absPath; // safe, just not yet created
+      } catch (ancestorError) {
+        if (ancestorError.code !== 'ENOENT') throw ancestorError;
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) throw new Error('无法找到有效的父目录。');
+        ancestor = parent;
+      }
+    }
+  }
+
+  if (!allowedRoots.some((r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`))) {
+    throw new Error('路径超出了所有项目文件夹的范围。');
+  }
+  return realTarget;
+}
+
+/* ----------------------------------------------------------------- file ops */
+
+async function readDocument(absPath, allowedRoots) {
+  const safe = await safeAbsPath(absPath, allowedRoots, { mustExist: true });
+  const info = await stat(safe);
+  if (!info.isFile()) throw new Error('请选择一个文件，而不是目录。');
+  if (info.size > MAX_TEXT_BYTES) throw new Error('文件超过 1 MB 的编辑器上限。');
+  const bytes = await readFile(safe);
+  if (bytes.includes(0)) throw new Error('该文件看起来是二进制文件，无法作为文本编辑。');
+  let content;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('文件不是有效的 UTF-8 文本。');
+  }
+  return { abs: safe, content, version: hash(bytes), bytes: info.size };
+}
+
+/* ------------------------------------------------------------------- git */
+
+async function gitInfoForFolder(folder, allowedRoots, cache) {
+  const top = await gitTopLevel(folder);
+  if (!top) return null;
+  try {
+    const repoRoot = await assertRepoAllowed(top, allowedRoots);
+    if (cache.has(repoRoot)) return cache.get(repoRoot);
+    const snap = await gitStatusSnapshot(repoRoot);
+    const info = { repoRoot, branch: snap.branch, changes: snap.changes, dirtyCount: snap.dirtyCount };
+    cache.set(repoRoot, info);
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveRepoFromArg(repoRoot, folder, allowedRoots) {
+  let root = repoRoot;
+  if (!root && folder) root = await gitTopLevel(folder);
+  if (!root) throw new Error('未找到 Git 仓库。');
+  return assertRepoAllowed(root, allowedRoots);
+}
+
+const agentAndModel = { ui: { visibility: ['app', 'model'] } };
+
+const server = new McpServer({ name: 'antigravity-sidebench', version: '0.0.1' });
+
+server.registerResource('editor-app', UI_URI, {}, async (uri) => ({
+  contents: [{ uri: uri.href, mimeType: 'text/html;profile=mcp-app', text: await readFile(HTML_PATH, 'utf8') }],
+}));
+
+const paneMeta = {
+  ui: { resourceUri: UI_URI },
+  'com.google.antigravity/ui': {
+    entrypoints: [
+      { type: 'aux_pane', title: 'Sidebench' },
+      { type: 'global', title: 'Sidebench' },
+    ],
+  },
+};
+
+const appOnly = { ui: { visibility: ['app'] } };
+
+/** Open the editor and load all projects. */
+server.registerTool('open_editor', {
+  title: '打开 Sidebench',
+  description: '在 Antigravity 右侧边栏打开 Sidebench：项目文件、Git 与终端。',
+  inputSchema: {},
+  _meta: paneMeta,
+}, async () => {
+  const projects = await loadProjects();
+  return {
+    content: [{ type: 'text', text: `Sidebench 已打开，共 ${projects.length} 个项目。` }],
+    structuredContent: {
+      projects: projects.map(({ id, name, folders }) => ({ id, name, folders })),
+    },
+  };
+});
+
+/**
+ * Load the full tree for all projects.
+ * Returns a list of project groups, each with its file/folder tree.
+ */
+server.registerTool('load_all', {
+  title: '加载所有项目文件',
+  description: '读取 Antigravity 中所有项目的文件夹列表和文件树。',
+  inputSchema: {},
+  _meta: appOnly,
+}, async () => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const gitCache = new Map();
+    const groups = await Promise.all(
+      projects.map(async (project) => {
+        const folderTrees = await Promise.all(
+          project.folders.map(async (folder) => {
+            const items = await listFolder(folder);
+            const git = await gitInfoForFolder(folder, allowedRoots, gitCache);
+            return git ? { folder, items, git } : { folder, items };
+          }),
+        );
+        return { id: project.id, name: project.name, folders: folderTrees };
+      }),
+    );
+    return {
+      content: [{ type: 'text', text: '项目文件已加载。' }],
+      structuredContent: { groups },
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+server.registerTool('read_file', {
+  title: '读取文件',
+  description: '读取绝对路径所指的 UTF-8 文本文件，并返回版本哈希。',
+  inputSchema: { abs: z.string().min(1).max(2000) },
+  _meta: appOnly,
+}, async ({ abs }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const doc = await readDocument(abs, allowedRoots);
+    return {
+      content: [{ type: 'text', text: `已打开 ${doc.abs}` }],
+      structuredContent: doc,
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+server.registerTool('save_file', {
+  title: '保存文件',
+  description: '保存文本文件；仅当文件版本未被外部修改时才写入。',
+  inputSchema: {
+    abs: z.string().min(1).max(2000),
+    content: z.string().max(MAX_TEXT_BYTES),
+    expectedVersion: z.string().length(64),
+  },
+  _meta: appOnly,
+}, async ({ abs, content, expectedVersion }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const safe = await safeAbsPath(abs, allowedRoots, { mustExist: true });
+    const before = await readFile(safe);
+    if (hash(before) !== expectedVersion) {
+      throw new Error('文件在编辑期间已被外部修改。请重新加载后再保存。');
+    }
+    const data = new TextEncoder().encode(content);
+    if (data.byteLength > MAX_TEXT_BYTES) throw new Error('文件超过 1 MB 的编辑器上限。');
+    await writeFile(safe, data);
+    const doc = await readDocument(safe, allowedRoots);
+    return {
+      content: [{ type: 'text', text: `已保存 ${safe}` }],
+      structuredContent: doc,
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+server.registerTool('create_file', {
+  title: '新建文件',
+  description: '在项目文件夹内创建新的 UTF-8 文本文件，不覆盖已有文件。',
+  inputSchema: {
+    abs: z.string().min(1).max(2000),
+    content: z.string().max(MAX_TEXT_BYTES).optional(),
+  },
+  _meta: appOnly,
+}, async ({ abs, content = '' }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const target = await safeAbsPath(abs, allowedRoots);
+    await mkdir(path.dirname(target), { recursive: true });
+    // safeAbsPath with the final path again after mkdir to handle new symlinks.
+    await writeFile(target, new TextEncoder().encode(content), { flag: 'wx' });
+    const doc = await readDocument(target, allowedRoots);
+    return {
+      content: [{ type: 'text', text: `已创建 ${target}` }],
+      structuredContent: doc,
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+/* Git tools (UI + Agent): status, stage, diff, log, branches, etc. */
+
+const repoRootSchema = z.string().min(1).max(2000).optional();
+const folderSchema = z.string().min(1).max(2000).optional();
+
+server.registerTool('git_status', {
+  title: 'Git 状态',
+  description: '获取指定项目文件夹或 Git 仓库根的 branch 与改动文件列表（porcelain）。',
+  inputSchema: {
+    repoRoot: repoRootSchema,
+    folder: folderSchema,
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, folder }) => {
+  try {
+    if (!repoRoot && !folder) throw new Error('请提供 repoRoot 或 folder。');
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await resolveRepoFromArg(repoRoot, folder, allowedRoots);
+    const snap = await gitStatusSnapshot(root);
+    return {
+      content: [{ type: 'text', text: `${root} @ ${snap.branch} · ${snap.dirtyCount} 个改动` }],
+      structuredContent: { repoRoot: root, ...snap },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_stage', {
+  title: 'Git 暂存',
+  description: '暂存指定文件的改动（git add）。paths 为绝对路径数组。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    paths: z.array(z.string().min(1).max(2000)).min(1).max(500),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, paths }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    for (const p of paths) await safeAbsPath(p, allowedRoots, { mustExist: false });
+    await gitStage(root, paths);
+    const snap = await gitStatusSnapshot(root);
+    return {
+      content: [{ type: 'text', text: `已暂存 ${paths.length} 个路径。` }],
+      structuredContent: { repoRoot: root, ...snap },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_unstage', {
+  title: 'Git 取消暂存',
+  description: '从暂存区移除文件（git restore --staged）。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    paths: z.array(z.string().min(1).max(2000)).min(1).max(500),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, paths }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    for (const p of paths) await safeAbsPath(p, allowedRoots, { mustExist: false });
+    await gitUnstage(root, paths);
+    const snap = await gitStatusSnapshot(root);
+    return {
+      content: [{ type: 'text', text: `已取消暂存 ${paths.length} 个路径。` }],
+      structuredContent: { repoRoot: root, ...snap },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_commit', {
+  title: 'Git 提交',
+  description: '在已暂存改动上创建本地提交（git commit -m）。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    message: z.string().min(1).max(5000),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, message }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    await gitCommit(root, message);
+    const snap = await gitStatusSnapshot(root);
+    return {
+      content: [{ type: 'text', text: `已提交：${message.trim().slice(0, 80)}` }],
+      structuredContent: { repoRoot: root, ...snap },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_pull', {
+  title: 'Git 拉取',
+  description: '从远程拉取当前分支（git pull --no-rebase，不使用 force）。',
+  inputSchema: { repoRoot: z.string().min(1).max(2000) },
+  _meta: agentAndModel,
+}, async ({ repoRoot }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    await gitPull(root);
+    const snap = await gitStatusSnapshot(root);
+    return {
+      content: [{ type: 'text', text: `拉取完成：${root}` }],
+      structuredContent: { repoRoot: root, ...snap },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_push', {
+  title: 'Git 推送',
+  description: '推送到远程（git push，不使用 force）。',
+  inputSchema: { repoRoot: z.string().min(1).max(2000) },
+  _meta: agentAndModel,
+}, async ({ repoRoot }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    await gitPush(root);
+    const snap = await gitStatusSnapshot(root);
+    return {
+      content: [{ type: 'text', text: `推送完成：${root}` }],
+      structuredContent: { repoRoot: root, ...snap },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_revert', {
+  title: 'Git 撤销工作区文件',
+  description: '丢弃单个文件的工作区改动，恢复为 HEAD（危险，需 UI 确认）。',
+  inputSchema: { abs: z.string().min(1).max(2000) },
+  _meta: agentAndModel,
+}, async ({ abs }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const safe = await safeAbsPath(abs, allowedRoots, { mustExist: true });
+    // git rev-parse 的 cwd 必须是目录；传文件路径会导致 spawn 失败误报“不在仓库”。
+    const root = await gitTopLevel(path.dirname(safe));
+    if (!root) throw new Error('文件不在 Git 仓库内。');
+    const repoRoot = await assertRepoAllowed(root, allowedRoots);
+    await gitRevertWorktree(repoRoot, safe);
+    const snap = await gitStatusSnapshot(repoRoot);
+    return {
+      content: [{ type: 'text', text: `已撤销工作区改动：${safe}` }],
+      structuredContent: { repoRoot, abs: safe, ...snap },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_diff', {
+  title: 'Git 文件 Diff',
+  description: '返回用于并排预览的 original/modified 文本（工作区、暂存区或某次提交）。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    abs: z.string().min(1).max(2000),
+    mode: z.enum(['worktree', 'staged', 'commit']).optional(),
+    commit: z.string().min(1).max(80).optional(),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, abs, mode = 'worktree', commit }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    await safeAbsPath(abs, allowedRoots, { mustExist: false });
+    const sides = await gitFileDiffSides(root, abs, {
+      mode,
+      commit: mode === 'commit' ? commit : undefined,
+    });
+    const stat = mode === 'commit'
+      ? null
+      : await gitDiffNumstat(root, sides.rel, mode === 'staged' ? 'staged' : 'worktree');
+    let patch = '';
+    if (mode === 'commit' && commit) {
+      const { stdout } = await import('./git.mjs').then((m) => m.runGit(root,
+        ['show', '--format=', '--no-color', '-U3', commit, '--', sides.rel], { allowFail: true }));
+      patch = stdout ?? '';
+    } else {
+      patch = await gitUnifiedPatch(root, { rel: sides.rel, mode: mode === 'staged' ? 'staged' : 'worktree' });
+    }
+    return {
+      content: [{ type: 'text', text: `Diff ${sides.rel}` }],
+      structuredContent: {
+        repoRoot: root, abs, mode, ...sides, patch,
+        added: stat?.added ?? 0,
+        removed: stat?.removed ?? 0,
+      },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_diff_all', {
+  title: 'Git 全量 Diff',
+  description: '返回仓库所有改动文件的 original/modified 文本（工作区或暂存区），用于多文件 Diff 页面。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    mode: z.enum(['worktree', 'staged']).optional(),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, mode = 'worktree' }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    const data = await gitAllDiffSides(root, { mode });
+    return {
+      content: [{ type: 'text', text: `${data.files.length} files · ${data.mode}` }],
+      structuredContent: data,
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_log', {
+  title: 'Git 提交历史',
+  description: '列出最近提交（hash、作者、时间、说明）。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    limit: z.number().int().min(1).max(200).optional(),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, limit = 50 }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    const commits = await gitLog(root, limit);
+    return {
+      content: [{ type: 'text', text: `${commits.length} commits` }],
+      structuredContent: { repoRoot: root, commits },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_show', {
+  title: 'Git 查看提交',
+  description: '单次提交的元数据、变更文件列表与完整 patch。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    commit: z.string().min(1).max(80),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, commit }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    const info = await gitShowCommit(root, commit);
+    return {
+      content: [{ type: 'text', text: info.subject || commit }],
+      structuredContent: { repoRoot: root, ...info },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_branches', {
+  title: 'Git 分支列表',
+  description: '列出本地分支与当前分支。',
+  inputSchema: { repoRoot: z.string().min(1).max(2000) },
+  _meta: agentAndModel,
+}, async ({ repoRoot }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    const data = await gitListBranches(root);
+    return {
+      content: [{ type: 'text', text: `当前分支 ${data.current}` }],
+      structuredContent: { repoRoot: root, ...data },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('git_checkout', {
+  title: 'Git 切换分支',
+  description: 'checkout 到指定本地分支（危险操作需用户知情）。',
+  inputSchema: {
+    repoRoot: z.string().min(1).max(2000),
+    branch: z.string().min(1).max(200),
+  },
+  _meta: agentAndModel,
+}, async ({ repoRoot, branch }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const root = await assertRepoAllowed(repoRoot, allowedRoots);
+    await gitCheckout(root, branch);
+    const snap = await gitStatusSnapshot(root);
+    const branches = await gitListBranches(root);
+    return {
+      content: [{ type: 'text', text: `已切换到 ${branch}` }],
+      structuredContent: { repoRoot: root, ...snap, ...branches },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+/* Terminal (UI only — same as local pwsh, not exposed to Agent) */
+
+server.registerTool('terminal_font', {
+  title: '终端字体',
+  description: '读取本机 Windows Terminal / 控制台配置，供侧栏 xterm 与 pwsh 对齐。',
+  inputSchema: {},
+  _meta: appOnly,
+}, async () => {
+  const font = await readPwshTerminalFont();
+  return {
+    content: [{ type: 'text', text: `${font.face} ${font.size}px` }],
+    structuredContent: font,
+  };
+});
+
+server.registerTool('terminal_folders', {
+  title: '终端可选文件夹',
+  description: '列出所有 Antigravity 项目注册文件夹（路径去重），含侧栏展示用 label。',
+  inputSchema: {},
+  _meta: appOnly,
+}, async () => {
+  const projects = await loadProjects();
+  const folders = buildUniqueTerminalFolders(projects);
+  return {
+    content: [{ type: 'text', text: `${folders.length} 个文件夹` }],
+    structuredContent: { folders },
+  };
+});
+
+server.registerTool('terminal_list', {
+  title: '终端会话列表',
+  description: '列出当前 MCP 进程内的交互式终端会话。',
+  inputSchema: {},
+  _meta: appOnly,
+}, async () => {
+  const sessions = listTerminalSessions();
+  return {
+    content: [{ type: 'text', text: `${sessions.length} 个终端` }],
+    structuredContent: { sessions },
+  };
+});
+
+server.registerTool('terminal_create', {
+  title: '新建终端',
+  description: '在指定项目文件夹内启动本机 pwsh；须由用户选择 cwd。',
+  inputSchema: {
+    cwd: z.string().min(1).max(2000),
+    displayName: z.string().min(1).max(200).optional(),
+    cols: z.number().int().min(20).max(400).optional(),
+    rows: z.number().int().min(5).max(200).optional(),
+  },
+  _meta: appOnly,
+}, async ({ cwd, displayName, cols = 120, rows = 30 }) => {
+  try {
+    const projects = await loadProjects();
+    const start = await realpath(cwd.trim());
+    const startKey = normalizeTerminalFolderKey(start);
+    const folders = buildUniqueTerminalFolders(projects);
+    /** @type {typeof folders[number] | undefined} */
+    let match;
+    for (const f of folders) {
+      const registryKey = normalizeTerminalFolderKey(f.path);
+      if (registryKey === startKey) {
+        match = f;
+        break;
+      }
+      try {
+        const resolved = await realpath(f.path);
+        if (normalizeTerminalFolderKey(resolved) === startKey) {
+          match = f;
+          break;
+        }
+      } catch {
+        /* skip unreachable registry path */
+      }
+    }
+    if (!match) {
+      throw new Error('请选择已注册的项目文件夹作为终端起始目录。');
+    }
+    const name = displayName?.trim() || match.label;
+    const session = createTerminalSession({ cwd: start, displayName: name, cols, rows });
+    const stream = terminalRead(session.id, 0);
+    return {
+      content: [{ type: 'text', text: `已启动终端 ${session.id.slice(0, 8)}` }],
+      structuredContent: { session, ...stream },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('terminal_read', {
+  title: '读取终端输出',
+  description: '按序号拉取自上次读取以来的终端输出（base64）。',
+  inputSchema: {
+    id: z.string().uuid(),
+    since: z.number().int().min(0).optional(),
+  },
+  _meta: appOnly,
+}, async ({ id, since = 0 }) => {
+  try {
+    const data = terminalRead(id, since);
+    return {
+      content: [{ type: 'text', text: `${data.chunks.length} chunk(s)` }],
+      structuredContent: data,
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('terminal_write', {
+  title: '写入终端输入',
+  description: '向终端会话发送键盘输入（UTF-8 经 base64）。',
+  inputSchema: {
+    id: z.string().uuid(),
+    data: z.string().min(1),
+  },
+  _meta: appOnly,
+}, async ({ id, data }) => {
+  try {
+    const result = terminalWrite(id, data);
+    return {
+      content: [{ type: 'text', text: 'ok' }],
+      structuredContent: result,
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('terminal_resize', {
+  title: '调整终端尺寸',
+  description: '设置 PTY 列数与行数。',
+  inputSchema: {
+    id: z.string().uuid(),
+    cols: z.number().int().min(20).max(400),
+    rows: z.number().int().min(5).max(200),
+  },
+  _meta: appOnly,
+}, async ({ id, cols, rows }) => {
+  try {
+    const result = terminalResize(id, cols, rows);
+    return {
+      content: [{ type: 'text', text: 'ok' }],
+      structuredContent: result,
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('terminal_close', {
+  title: '关闭终端',
+  description: '结束终端会话并释放 PTY。',
+  inputSchema: { id: z.string().uuid() },
+  _meta: appOnly,
+}, async ({ id }) => {
+  try {
+    const result = terminalClose(id);
+    return {
+      content: [{ type: 'text', text: 'closed' }],
+      structuredContent: result,
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+/* 面板外观设置：侧栏 iframe 的同源存储不可靠，改由本机文件持久化。 */
+
+server.registerTool('settings_load', {
+  title: '读取面板设置',
+  description: '读取本机保存的面板外观设置（字体、字号、主题、密度、编辑器与终端选项）。',
+  inputSchema: {},
+  _meta: appOnly,
+}, async () => {
+  try {
+    const settings = await readStoredSettings();
+    return {
+      content: [{ type: 'text', text: settings ? '已读取面板设置。' : '尚无已保存的面板设置。' }],
+      structuredContent: { settings },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+server.registerTool('settings_save', {
+  title: '保存面板设置',
+  description: '把面板外观设置写入本机用户数据目录，重启后继续生效。',
+  inputSchema: { settings: z.record(z.string(), z.unknown()) },
+  _meta: appOnly,
+}, async ({ settings }) => {
+  try {
+    const file = await writeStoredSettings(settings);
+    return {
+      content: [{ type: 'text', text: '设置已保存。' }],
+      structuredContent: { ok: true, path: file },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+/* 排查面板内渲染问题：由侧栏主动上报一次几何快照（仅补全框可见时）。 */
+
+server.registerTool('client_diag', {
+  title: '面板诊断日志',
+  description: '记录一次面板内的补全框几何与样式信息，写入本机诊断日志。',
+  inputSchema: { payload: z.record(z.string(), z.unknown()) },
+  _meta: appOnly,
+}, async ({ payload }) => {
+  try {
+    const file = await appendClientDiag(payload);
+    return {
+      content: [{ type: 'text', text: '诊断已记录。' }],
+      structuredContent: { ok: true, path: file },
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
+  }
+});
+
+const transport = new StdioServerTransport();
+await server.connect(transport);

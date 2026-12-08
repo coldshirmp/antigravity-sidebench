@@ -1,0 +1,47 @@
+{
+  "name": "antigravity-sidebench",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Files, Git and a terminal for every Antigravity project — right in the side panel.",
+  "license": "MIT",
+  "author": "coldshirmp",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/coldshirmp/antigravity-sidebench.git"
+  },
+  "bugs": {
+    "url": "https://github.com/coldshirmp/antigravity-sidebench/issues"
+  },
+  "homepage": "https://github.com/coldshirmp/antigravity-sidebench#readme",
+  "keywords": [
+    "antigravity",
+    "mcp",
+    "plugin",
+    "editor",
+    "monaco",
+    "terminal",
+    "git",
+    "side-panel"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "setup": "npm install && npm run build",
+    "test": "node scripts/test.mjs"
+  },
+  "dependencies": {
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "diff2html": "^3.5.0",
+    "monaco-editor": "^0.52.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
