@@ -1,48 +1,46 @@
-# Sidebench
+# antigravity-sidebench
 
-**Files, Git and a terminal for every Antigravity project — right in the side panel.**
+**把 Antigravity 每个项目的文件、Git 和终端，放进侧边面板。**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 
-Sidebench is an [Antigravity](https://antigravity.google) plugin that turns the side panel into a small
-workbench: browse every project Antigravity knows about, edit files with Monaco, review diffs, run Git
-per folder, and keep a PowerShell session next to your code. The same capabilities are exposed as MCP
-tools, so the agent works against the same project-scoped sandbox you do.
+antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件，把右侧边栏变成一个小工作台：
+浏览 Antigravity 已知的所有项目、用 Monaco 编辑文件、查看 diff、按文件夹执行 Git 操作，
+并在代码旁边保留一个 PowerShell 会话。同一套能力也以 MCP 工具暴露出来，Agent 和你使用同一个
+项目沙箱——你手动改的文件，Agent 也能读、能存。
 
-English · [简体中文](README.zh-CN.md) · [Website](https://coldshirmp.github.io/antigravity-sidebench/)
+[English](README.en.md) · 简体中文 · [官网](https://coldshirmp.github.io/antigravity-sidebench/)
 
-## Features
+## 功能
 
-- **One tree for all projects** — reads `~/.gemini/config/projects/*.json` and groups every project by
-  name; folders shared by several projects show up under each of them and edit the same files.
-  Folders are read one level at a time as you expand them, so a huge `node_modules` or `.git` costs
-  nothing until you open it.
-- **Monaco editor** — syntax highlighting for js/ts/vue/json/html/css/md, plus py/java/cpp/php/rs/sql
-  and other common text formats; keyword completion, find/replace, optional minimap and ligatures.
-- **Safe manual save** — `Ctrl+S` writes through the local MCP server and verifies a content hash first,
-  so an external change never gets silently overwritten.
-- **Diff and history** — working-tree diffs rendered with diff2html, per-file history and commit views.
-- **Git per folder** — status, stage/unstage, commit, pull/push, revert a single file, diff, log, show,
-  branches and checkout, for each project folder that is a repository.
-- **Integrated terminal** — a real PTY running PowerShell 7 (`pwsh`), with multiple tabs and its own
-  theme/font settings; independent of the agent session.
-- **Quick open** — `Ctrl+P` jumps to any file in the current project.
-- **Appearance settings** — UI and code fonts, font sizes, density, light/dark theme (follows Antigravity
-  by default), editor and terminal options, each restorable to its default.
-- **Agent-friendly** — `open_editor`, `load_all`, `read_file`, `save_file`, `create_file`, `terminal_*`,
-  `git_*` and `settings_*` tools let the agent do the same work from chat.
+- **多项目统一文件树**：读取 `~/.gemini/config/projects/*.json`，按项目名分组；同一文件夹被多个
+  项目引用时会分别出现在各自项目下，编辑任意一处即同一文件。目录随展开逐层读取，`node_modules`
+  这类大目录在打开前不占开销。
+- **Monaco 编辑器**：js/ts/vue/json/html/css/md 以及 py/java/cpp/php/rs/sql 等常见文本格式的语法高亮；
+  支持关键字补全、查找替换、小地图与字体连字。
+- **安全的手动保存**：`Ctrl+S` 经由本地 MCP 服务写入，写前校验内容哈希，外部改动不会被静默覆盖。
+- **Diff 与历史**：工作区改动用 diff2html 渲染，可查看单文件历史与提交内容。
+- **按文件夹独立 Git**：每个是仓库的项目文件夹单独识别，支持状态、暂存/取消暂存、提交、拉取/推送、
+  单文件撤销、diff、log、show、分支与切换。
+- **内嵌终端**：真实的 PTY，运行 PowerShell 7（`pwsh`），可开多个标签，主题与字体独立配置，
+  与 Agent 会话无关。
+- **快速打开**：`Ctrl+P` 跳转到当前项目的任意文件。
+- **外观设置**：界面/代码字体、字号、密度、明暗主题（默认跟随 Antigravity）、编辑器与终端选项，
+  每一项都能单独恢复默认。
+- **对 Agent 友好**：`open_editor`、`load_all`、`read_file`、`save_file`、`create_file`、
+  `terminal_*`、`git_*`、`settings_*` 等工具，让 Agent 在对话里完成同样的操作。
 
-## Requirements
+## 环境要求
 
-- Antigravity with plugin/MCP-app support
-- Node.js 20 or newer
-- PowerShell 7 (`pwsh`) on `PATH` for the terminal tab
-- Git, if you want the source-control features
+- 支持插件 / MCP App 的 Antigravity
+- Node.js 20 或更高版本
+- 终端标签需要 `PATH` 中有 PowerShell 7（`pwsh`）
+- 需要源码管理功能时安装 Git
 
-## Install
+## 安装
 
-1. Clone the repository into your Antigravity plugins directory:
+1. 把仓库克隆到 Antigravity 插件目录：
 
    ```powershell
    cd $env:USERPROFILE\.gemini\config\plugins
@@ -52,93 +50,87 @@ English · [简体中文](README.zh-CN.md) · [Website](https://coldshirmp.githu
    npm run build
    ```
 
-   On macOS/Linux the plugins directory is `~/.gemini/config/plugins`.
+   macOS/Linux 的插件目录是 `~/.gemini/config/plugins`。
 
-2. Restart Antigravity, open **Customizations → Plugins**, and enable **Sidebench**.
-3. Start the MCP server `antigravity-sidebench_editor` (the prefix comes from the plugin folder name).
-4. Open the panel from the sidebar, or ask the agent to call `open_editor`.
+2. 重启 Antigravity，打开 **Customizations → Plugins**，启用 **antigravity-sidebench**。
+3. 启动 MCP 服务器 `antigravity-sidebench_editor`（前缀来自插件目录名）。
+4. 在侧栏打开面板，或让 Agent 调用 `open_editor`。
 
-After changing UI or server code, run `npm run build` again and restart the MCP server.
+改过 UI 或服务端代码后，重新执行 `npm run build` 并重启 MCP 服务。
 
-## Usage
+## 使用
 
-| Action | How |
+| 操作 | 方式 |
 | --- | --- |
-| Switch project | Project selector in the top bar (the number is pending changes) |
-| Open a file | Click it in the tree, or `Ctrl+P` |
-| Save | `Ctrl+S` or the **Save** button |
-| New file | **New file** in the top bar |
-| Diff / history | Tabs above the editor |
-| Git | **Source control** section of the tree |
-| Terminal | **Terminal** tab, then `+` for another session |
-| Settings | Gear icon in the top bar |
+| 切换项目 | 顶栏项目选择器（数字为待提交改动数） |
+| 打开文件 | 点击文件树，或 `Ctrl+P` |
+| 保存 | `Ctrl+S` 或顶栏 **保存** |
+| 新建文件 | 顶栏 **新建文件** |
+| Diff / 历史 | 编辑器上方标签 |
+| Git | 文件树中的 **源代码管理** 区域 |
+| 终端 | **终端** 标签，点 `+` 新开会话 |
+| 设置 | 顶栏齿轮按钮 |
 
-## Settings and data
+## 设置与数据
 
-Panel settings are stored by the local MCP server, so they survive restarts:
+面板设置由本地 MCP 服务写入磁盘，重启后仍然生效：
 
-- Windows: `%APPDATA%\antigravity-sidebench\settings.json`
-- macOS: `~/Library/Application Support/antigravity-sidebench/settings.json`
-- Linux: `${XDG_CONFIG_HOME:-~/.config}/antigravity-sidebench/settings.json`
+- Windows：`%APPDATA%\antigravity-sidebench\settings.json`
+- macOS：`~/Library/Application Support/antigravity-sidebench/settings.json`
+- Linux：`${XDG_CONFIG_HOME:-~/.config}/antigravity-sidebench/settings.json`
 
-Set `SIDEBENCH_DATA_DIR` to use a different directory. `localStorage` is only a per-session cache,
-because storage inside the panel iframe is not always available.
+可用环境变量 `SIDEBENCH_DATA_DIR` 指定其它目录。`localStorage` 仅作同会话缓存，因为面板 iframe
+内的同源存储并不总是可用。
 
-## Security model
+## 安全边界
 
-- All file access happens in the MCP server; the iframe never touches the filesystem.
-- Every path must resolve inside a project folder Antigravity has registered — `..` traversal and paths
-  outside those roots are rejected.
-- Every file appears in the tree, binaries and oversized files included. Opening is limited to UTF-8
-  text up to 8 MB; anything else says it cannot be opened in the editor.
-- The tree lists everything — `node_modules`, `.git`, `dist`, `build`, virtualenvs and the rest. Only
-  symlinks are skipped, so nothing in the tree can point outside the project folder.
-- The terminal runs with your user account and full shell privileges. Treat commands typed there like
-  commands typed in any other terminal.
+- 读写全部发生在 MCP 服务端，iframe 不直接访问文件系统。
+- 路径必须落在 Antigravity 已注册的项目文件夹内；`..` 穿越与项目目录之外的路径一律拒绝。
+- 文件树列出全部文件，二进制与超大文件也在内；编辑器可以打开 8 MB 以内的 UTF-8 文本，其余会提示无法打开。
+- 文件树展示完整目录，包括 `node_modules`、`.git`、`dist`、`build`、虚拟环境等；只跳过符号链接，避免树中的链接指向项目文件夹之外。
+- 终端以你的用户身份和完整 shell 权限运行，在其中的操作等同于在本机任何终端里的操作。
 
-## Fonts
+## 字体
 
-The panel self-hosts two open-source fonts, so nothing is fetched from a CDN:
+面板自托管两款开源字体，不依赖 CDN：
 
-- **Google Sans Flex** for UI text (Latin; CJK falls back to system sans-serif)
-- **Google Sans Code** for the editor, diffs and terminal
+- **Google Sans Flex**：界面文字（拉丁字符；中文回退到系统无衬线字体）
+- **Google Sans Code**：编辑器、diff 与终端的等宽字体
 
-Both are licensed under the SIL Open Font License 1.1; see `assets/fonts/OFL-googlesansflex.txt` and
-`assets/fonts/OFL-googlesanscode.txt`. The build inlines the woff2 files into `dist/app.html` as
-base64 because the host CSP blocks external resources.
+两者均以 SIL Open Font License 1.1 发布，许可原文见 `assets/fonts/OFL-googlesansflex.txt` 与
+`assets/fonts/OFL-googlesanscode.txt`。宿主 CSP 禁止外部资源，构建时会把 woff2 以 base64 内联进
+`dist/app.html`。
 
-## Development
+## 开发
 
 ```powershell
 npm install
-npm run build   # bundles ui/ + src/ into dist/app.html and dist/server.mjs
-npm test        # end-to-end MCP test against a temporary fixture home
+npm run build   # 把 ui/ 与 src/ 打包成 dist/app.html、dist/server.mjs
+npm test        # 用临时 fixture home 跑端到端 MCP 测试
 ```
 
-Project layout:
+目录结构：
 
 ```text
 antigravity-sidebench/
-├── assets/fonts/        # self-hosted Google Sans Flex / Code (OFL)
+├── assets/fonts/        # 自托管的 Google Sans Flex / Code（OFL）
 ├── assets/logo.svg
-├── scripts/             # build and test scripts
-├── src/                 # MCP server: files, Git, terminal, settings
-├── ui/                  # panel UI: shell, editor, terminal, settings
-├── site/                # landing page: site/index.html, no build step
-├── dist/                # build output (generated)
+├── scripts/             # 构建与测试脚本
+├── src/                 # MCP 服务：文件、Git、终端、设置
+├── ui/                  # 面板 UI：外壳、编辑器、终端、设置
+├── site/                # 官网静态页面：site/index.html，无需构建
+├── dist/                # 构建产物（生成，不提交）
 ├── mcp_config.json
 ├── plugin.json
 └── LICENSE
 ```
 
-## Contributing
+## 参与贡献
 
-Issues and pull requests are welcome. Please keep a change focused, run `npm test` before opening a PR,
-and describe the user-visible effect in the PR body.
+欢迎提 Issue 和 PR。请保持改动聚焦，提交前先跑 `npm test`，并在 PR 描述里说明用户能看到的变化。
 
-## License
+## 许可
 
-[MIT](LICENSE) © 2026 coldshirmp. The bundled fonts are under the SIL Open Font License 1.1.
+[MIT](LICENSE) © 2026 coldshirmp。内置字体遵循 SIL Open Font License 1.1。
 
-Sidebench is an independent project and is not affiliated with or endorsed by Google. Antigravity is a
-product of Google.
+antigravity-sidebench 是独立项目，与 Google 无隶属关系，也未获得 Google 背书。Antigravity 是 Google 的产品。

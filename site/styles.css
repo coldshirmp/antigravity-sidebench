@@ -1,4 +1,4 @@
-/* Sidebench site — Apple HIG foundations applied to a web page:
+/* antigravity-sidebench site — Apple HIG foundations applied to a web page:
    legible type, one color per meaning, hairline structure, quiet chrome. */
 
 @font-face {
@@ -222,6 +222,10 @@ a:hover { color: color-mix(in srgb, var(--accent) 78%, var(--ink)); }
 .brand:hover { color: var(--ink); }
 .brand-mark { width: 20px; height: 20px; color: var(--ink); }
 
+.brand-name {
+  white-space: nowrap;
+}
+
 .brand-version {
   font-family: var(--font-code);
   font-size: 10.5px;
@@ -292,6 +296,12 @@ a:hover { color: color-mix(in srgb, var(--accent) 78%, var(--ink)); }
 
 @media (max-width: 560px) {
   .brand-version { display: none; }
+}
+
+@media (max-width: 480px) {
+  .brand-name { font-size: 13px; }
+  .site-nav .nav-github { padding: 6px 8px; }
+  .site-nav .nav-github span { display: none; }
 }
 
 /* -------------------------------------------------------------------- hero */

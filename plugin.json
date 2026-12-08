@@ -1,6 +1,6 @@
 {
   "name": "antigravity-sidebench",
-  "displayName": "Sidebench",
+  "displayName": "antigravity-sidebench",
   "description": "Files, Git and a terminal for every Antigravity project — right in the side panel.",
   "version": "0.0.3",
   "author": {
@@ -14,9 +14,9 @@
   },
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open Sidebench in the side panel",
+    "Open antigravity-sidebench in the side panel",
     "Edit a file and save with Ctrl+S",
-    "Stage and commit changes in Sidebench",
+    "Stage and commit changes in antigravity-sidebench",
     "Git pull/push from the side panel"
   ]
 }

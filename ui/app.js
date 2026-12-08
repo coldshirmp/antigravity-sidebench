@@ -106,7 +106,7 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'Sidebench', version: '0.0.3' }, {});
+const app = new App({ name: 'antigravity-sidebench', version: '0.0.3' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
@@ -2611,7 +2611,7 @@ async function boot() {
   syncDiffViewButtons();
   updatePaneTabs();
   updateSurfaceChrome();
-  setStatus('正在连接 Sidebench…');
+  setStatus('正在连接 antigravity-sidebench…');
   try {
     await app.connect();
     setDiagReporter((payload) => {
@@ -2645,7 +2645,7 @@ async function boot() {
     hideBootScreen();
   } catch (error) {
     hideBootScreen();
-    setStatus('Sidebench 连接失败');
+    setStatus('antigravity-sidebench 连接失败');
     toast(error?.message || '请确认 MCP 服务已启动。');
   }
 }

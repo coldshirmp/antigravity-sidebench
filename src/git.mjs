@@ -1,5 +1,5 @@
 /**
- * Git helpers for Sidebench (sandboxed to Antigravity project folders).
+ * Git helpers for antigravity-sidebench (sandboxed to Antigravity project folders).
  * v1: status, stage, unstage, commit, pull, push, revert worktree file.
  * Reserved for extension: diff, log, checkout (stubs documented in server).
  */

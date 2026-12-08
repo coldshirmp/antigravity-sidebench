@@ -1,5 +1,5 @@
 /**
- * Sidebench MCP server — file tree, editor, terminal and Git for Antigravity projects.
+ * antigravity-sidebench MCP server — file tree, editor, terminal and Git for Antigravity projects.
  *
  * Design: no "current workspace" concept. The editor shows ALL folders from
  * every Antigravity project, grouped by project name. Files are addressed by
@@ -423,8 +423,8 @@ const paneMeta = {
   ui: { resourceUri: UI_URI },
   'com.google.antigravity/ui': {
     entrypoints: [
-      { type: 'aux_pane', title: 'Sidebench' },
-      { type: 'global', title: 'Sidebench' },
+      { type: 'aux_pane', title: 'antigravity-sidebench' },
+      { type: 'global', title: 'antigravity-sidebench' },
     ],
   },
 };
@@ -433,14 +433,14 @@ const appOnly = { ui: { visibility: ['app'] } };
 
 /** Open the editor and load all projects. */
 server.registerTool('open_editor', {
-  title: '打开 Sidebench',
-  description: '在 Antigravity 右侧边栏打开 Sidebench：项目文件、Git 与终端。',
+  title: '打开 antigravity-sidebench',
+  description: '在 Antigravity 右侧边栏打开 antigravity-sidebench：项目文件、Git 与终端。',
   inputSchema: {},
   _meta: paneMeta,
 }, async () => {
   const projects = await loadProjects();
   return {
-    content: [{ type: 'text', text: `Sidebench 已打开，共 ${projects.length} 个项目。` }],
+    content: [{ type: 'text', text: `antigravity-sidebench 已打开，共 ${projects.length} 个项目。` }],
     structuredContent: {
       projects: projects.map(({ id, name, folders }) => ({ id, name, folders })),
     },

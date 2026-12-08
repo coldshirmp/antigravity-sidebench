@@ -55,7 +55,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
-          name: Sidebench ${{ env.TAG }}
+          name: antigravity-sidebench ${{ env.TAG }}
           draft: false
           prerelease: false
           body: |
@@ -75,7 +75,7 @@ jobs:
             **Install**
             1. Unpack into `~/.gemini/config/plugins/antigravity-sidebench`
             2. `npm install && npm run build`
-            3. Restart Antigravity, enable **Sidebench** in Customizations, start the MCP server `antigravity-sidebench_editor`
+            3. Restart Antigravity, enable **antigravity-sidebench** in Customizations, start the MCP server `antigravity-sidebench_editor`
 
             Requirements: Node.js 20+, PowerShell 7 (`pwsh`), Git for source control. MIT licensed.
           files: |

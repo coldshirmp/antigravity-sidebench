@@ -1,5 +1,5 @@
 /**
- * Interactive PTY sessions for the Sidebench terminal pane.
+ * Interactive PTY sessions for the antigravity-sidebench terminal pane.
  * Sessions live for the lifetime of the MCP server process.
  */
 
