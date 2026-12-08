@@ -1,6 +1,6 @@
 {
   "name": "antigravity-sidebench",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Files, Git and a terminal for every Antigravity project — right in the side panel.",
   "license": "MIT",

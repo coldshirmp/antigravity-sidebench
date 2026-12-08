@@ -106,7 +106,7 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'antigravity-sidebench', version: '0.0.3' }, {});
+const app = new App({ name: 'antigravity-sidebench', version: '0.0.4' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
