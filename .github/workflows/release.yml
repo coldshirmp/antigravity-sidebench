@@ -31,7 +31,15 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          set +e
+          for attempt in 1 2 3; do
+            npm ci --no-audit --no-fund --fetch-retries 5 --fetch-retry-mintimeout 20000 --fetch-retry-maxtimeout 120000
+            if [ $? -eq 0 ]; then exit 0; fi
+            echo "npm ci failed (attempt $attempt), retrying in 10s"
+            sleep 10
+          done
+          exit 1
 
       - name: Build panel and server
         run: npm run build
