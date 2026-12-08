@@ -10,7 +10,7 @@ Sidebench 是一个 [Antigravity](https://antigravity.google) 插件，把右侧
 并在代码旁边保留一个 PowerShell 会话。同一套能力也以 MCP 工具暴露出来，Agent 和你使用同一个
 项目沙箱——你手动改的文件，Agent 也能读、能存。
 
-[English](README.md) · 简体中文
+[English](README.md) · 简体中文 · [官网](https://coldshirmp.github.io/antigravity-sidebench/)
 
 ## 功能
 

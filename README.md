@@ -10,7 +10,7 @@ workbench: browse every project Antigravity knows about, edit files with Monaco,
 per folder, and keep a PowerShell session next to your code. The same capabilities are exposed as MCP
 tools, so the agent works against the same project-scoped sandbox you do.
 
-English · [简体中文](README.zh-CN.md)
+English · [简体中文](README.zh-CN.md) · [Website](https://coldshirmp.github.io/antigravity-sidebench/)
 
 ## Features
 
