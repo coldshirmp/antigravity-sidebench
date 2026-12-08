@@ -2,7 +2,7 @@
   "name": "antigravity-sidebench",
   "displayName": "Sidebench",
   "description": "Files, Git and a terminal for every Antigravity project — right in the side panel.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "author": {
     "name": "coldshirmp",
     "url": "https://github.com/coldshirmp"
