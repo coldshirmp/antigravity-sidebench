@@ -43,8 +43,13 @@ await writeFile(path.join(projectA, 'src', 'index.ts'), 'export const a = 1;\n',
 await writeFile(path.join(projectA, 'src', 'app.vue'), '<template><div/></template>\n', 'utf8');
 await writeFile(path.join(projectA, 'src', 'util.js'), 'export default 42\n', 'utf8');
 await writeFile(path.join(projectA, 'binary.bin'), Buffer.from([0, 1, 2]));
+await writeFile(path.join(projectA, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+await writeFile(path.join(projectA, 'big.txt'), 'x'.repeat(3_000_000), 'utf8');
+await writeFile(path.join(projectA, 'huge.txt'), 'x'.repeat(8_500_000), 'utf8');
 await mkdir(path.join(projectA, 'node_modules', 'x'), { recursive: true });
-await writeFile(path.join(projectA, 'node_modules', 'x', 'y.js'), '// ignored\n', 'utf8');
+await writeFile(path.join(projectA, 'node_modules', 'x', 'y.js'), '// vendored\n', 'utf8');
+await mkdir(path.join(projectA, 'dist'), { recursive: true });
+await writeFile(path.join(projectA, 'dist', 'app.js'), '// built\n', 'utf8');
 
 // Project B: two folders, the second is shared with project A's folder
 const projectB = path.join(fakeHome, 'project-b');
@@ -99,7 +104,7 @@ try {
   console.log('\nMCP interface');
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name);
-  for (const expected of ['open_editor', 'load_all', 'read_file', 'save_file', 'create_file',
+  for (const expected of ['open_editor', 'load_all', 'list_dir', 'index_files', 'read_file', 'save_file', 'create_file',
     'terminal_list', 'terminal_folders', 'terminal_create', 'terminal_read', 'terminal_write', 'terminal_resize', 'terminal_close', 'terminal_font',
     'git_status', 'git_stage', 'git_unstage', 'git_commit', 'git_pull', 'git_push', 'git_revert',
     'git_diff', 'git_diff_all', 'git_log', 'git_show', 'git_branches', 'git_checkout',
@@ -140,22 +145,60 @@ try {
   check('shared folder appears in alpha', alphaHasA);
   check('shared folder appears in beta', betaHasA);
 
-  // Items inside projectA should be reachable from either group.
+  // load_all only returns one level; sub-folders are read with list_dir.
   const readmePath = path.join(projectA, 'README.md');
   const alphaItems = alpha?.folders[0]?.items ?? [];
   const betaItems = beta?.folders.find((f) => f.folder === projectA)?.items ?? [];
   const tsPath = path.join(projectA, 'src', 'index.ts');
   const vuePath = path.join(projectA, 'src', 'app.vue');
   const jsPath = path.join(projectA, 'src', 'util.js');
-  check('alpha lists index.ts', alphaItems.some((i) => i.abs === tsPath));
-  check('alpha lists app.vue', alphaItems.some((i) => i.abs === vuePath));
-  check('alpha lists util.js', alphaItems.some((i) => i.abs === jsPath));
+  const srcDir = path.join(projectA, 'src');
+  check('alpha lists README.md', alphaItems.some((i) => i.abs === readmePath));
+  check('alpha lists src folder', alphaItems.some((i) => i.abs === srcDir && i.type === 'directory'));
+  check('alpha does not walk into src', !alphaItems.some((i) => i.abs === tsPath));
   check('beta also lists README.md (shared)', betaItems.some((i) => i.abs === readmePath));
 
-  // node_modules and binary files must be excluded.
+  const srcListing = (await client.callTool({ name: 'list_dir', arguments: { abs: srcDir } })).structuredContent;
+  const srcItems = srcListing.items ?? [];
+  check('list_dir lists index.ts', srcItems.some((i) => i.abs === tsPath));
+  check('list_dir lists app.vue', srcItems.some((i) => i.abs === vuePath));
+  check('list_dir lists util.js', srcItems.some((i) => i.abs === jsPath));
+
+  // The tree is complete: dependency and build-output folders are listed too.
   const allItems = all.groups.flatMap((g) => g.folders.flatMap((f) => f.items));
-  check('node_modules excluded', !allItems.some((i) => i.abs.includes('node_modules')));
-  check('binary files excluded', !allItems.some((i) => i.abs.endsWith('.bin')));
+  const nodeModulesDir = path.join(projectA, 'node_modules');
+  const distDir = path.join(projectA, 'dist');
+  check('node_modules folder listed', allItems.some((i) => i.abs === nodeModulesDir && i.type === 'directory'));
+  check('dist folder listed', allItems.some((i) => i.abs === distDir && i.type === 'directory'));
+
+  // Every file is listed; binaries and oversized files are just not openable.
+  const byAbs = new Map(allItems.map((i) => [i.abs, i]));
+  const pngPath = path.join(projectA, 'logo.png');
+  const bigPath = path.join(projectA, 'big.txt');
+  const hugePath = path.join(projectA, 'huge.txt');
+  check('tree lists binary files', byAbs.get(pngPath)?.type === 'file');
+  check('binary file is not readable', byAbs.get(pngPath)?.readable === false);
+  check('tree lists binary.bin', byAbs.get(path.join(projectA, 'binary.bin'))?.readable === false);
+  check('tree lists oversized files', byAbs.get(hugePath)?.type === 'file');
+  check('oversized file is not readable', byAbs.get(hugePath)?.readable === false);
+  check('multi-megabyte file is readable', byAbs.get(bigPath)?.readable === true);
+  check('text file is readable', byAbs.get(readmePath)?.readable === true);
+
+  const nmListing = (await client.callTool({ name: 'list_dir', arguments: { abs: nodeModulesDir } })).structuredContent;
+  const nmX = (await client.callTool({ name: 'list_dir', arguments: { abs: path.join(nodeModulesDir, 'x') } })).structuredContent;
+  check('list_dir lists node_modules/x', (nmListing.items ?? []).some((i) => i.abs === path.join(nodeModulesDir, 'x')));
+  check('list_dir lists node_modules file', (nmX.items ?? []).some((i) => i.abs === path.join(nodeModulesDir, 'x', 'y.js')));
+  const distListing = (await client.callTool({ name: 'list_dir', arguments: { abs: distDir } })).structuredContent;
+  check('list_dir lists dist file', (distListing.items ?? []).some((i) => i.abs === path.join(distDir, 'app.js')));
+
+  // Ctrl+P index covers files the loaded tree has not walked into.
+  const index = (await client.callTool({ name: 'index_files', arguments: {} })).structuredContent;
+  const indexed = (index.folders ?? []).flatMap((f) => f.files ?? []).map((f) => f.abs);
+  check('index_files includes index.ts', indexed.includes(tsPath));
+  check('index_files includes node_modules file', indexed.includes(path.join(nodeModulesDir, 'x', 'y.js')));
+  check('index_files excludes binary', !indexed.some((abs) => abs.endsWith('.bin')));
+  check('index_files excludes oversized file', !indexed.includes(hugePath));
+  check('index_files includes multi-megabyte file', indexed.includes(bigPath));
 
   console.log('\nRead / save via absolute path');
   const readResult = (await client.callTool({ name: 'read_file', arguments: { abs: readmePath } })).structuredContent;
@@ -167,6 +210,11 @@ try {
   const jsRead = (await client.callTool({ name: 'read_file', arguments: { abs: jsPath } })).structuredContent;
   check('reads vue file', vueRead.content.includes('<template>'));
   check('reads js file', jsRead.content.includes('export default'));
+
+  const bigRead = (await client.callTool({ name: 'read_file', arguments: { abs: bigPath } })).structuredContent;
+  check('reads a file above 1 MB', bigRead.content.length === 3_000_000);
+  const hugeRead = await client.callTool({ name: 'read_file', arguments: { abs: hugePath } });
+  check('refuses a file above 8 MB', hugeRead.isError === true);
 
   const saveResult = (await client.callTool({ name: 'save_file', arguments: {
     abs: readmePath,

@@ -13,10 +13,8 @@ const transport = new StdioClientTransport({
 });
 
 await client.connect(transport);
-const all = (await client.callTool({ name: 'load_all', arguments: {} })).structuredContent;
-const files = all.groups.flatMap((g) =>
-  g.folders.flatMap((f) => f.items.filter((i) => i.type === 'file')),
-);
+const index = (await client.callTool({ name: 'index_files', arguments: {} })).structuredContent;
+const files = (index.folders ?? []).flatMap((f) => f.files ?? []);
 const targets = files.filter((f) => /\.(js|mjs|cjs|vue)$/i.test(f.abs));
 console.log(`targets ${targets.length}`);
 
@@ -35,15 +33,6 @@ for (const f of targets) {
 console.log(`\nok=${ok} fail=${targets.length - ok}`);
 for (const [msg, count] of [...errors.entries()].sort((a, b) => b[1] - a[1])) {
   console.log(count, msg);
-}
-
-// folder truncation markers
-for (const g of all.groups) {
-  for (const { folder, items } of g.folders) {
-    if (items.length >= 5990) {
-      console.log('NEAR_LIMIT', g.name, folder, items.length);
-    }
-  }
 }
 
 await client.close();

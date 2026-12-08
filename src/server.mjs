@@ -46,13 +46,14 @@ import { buildUniqueTerminalFolders, normalizeTerminalFolderKey } from './termin
 
 const HTML_PATH = fileURLToPath(new URL('../dist/app.html', import.meta.url));
 const UI_URI = 'ui://antigravity-sidebench/app.html';
-const MAX_TEXT_BYTES = 1_000_000;
-const IGNORED_NAMES = new Set([
-  '.git', 'node_modules', '.next', '.nuxt', '.turbo',
-  'dist', 'build', 'coverage',
-  '.venv', 'venv', '__pycache__',
-  '.idea', '.vscode',
-]);
+const MAX_TEXT_BYTES = 8_000_000;
+const MAX_TEXT_LABEL = `${MAX_TEXT_BYTES / 1_000_000} MB`;
+// The tree shows everything — `node_modules`, `.git`, `dist`, virtualenvs and
+// friends included. Folders are read on demand, one level at a time, so the
+// only remaining guards are generous and reported as `truncated`.
+const MAX_TREE_DEPTH = 32;
+const MAX_TREE_ENTRIES = 60_000;
+const MAX_DIR_ENTRIES = 5_000;
 const TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.mdx',
   '.json', '.jsonc', '.json5', '.yaml', '.yml', '.toml', '.ini',
@@ -201,43 +202,121 @@ async function loadProjects() {
 
 /* ----------------------------------------------------------------- file tree */
 
-async function listFolder(folder) {
-  const result = [];
+/**
+ * One directory level: sub-folders and every file (binary or not). The panel
+ * asks for a folder only when it is expanded, so a large `node_modules` costs
+ * nothing until someone opens it.
+ */
+async function listChildren(dir) {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return { items: [], truncated: false };
+  }
+  entries.sort((a, b) =>
+    a.isDirectory() === b.isDirectory()
+      ? a.name.localeCompare(b.name)
+      : a.isDirectory() ? -1 : 1,
+  );
+
+  const items = [];
+  let truncated = false;
+  for (const entry of entries) {
+    if (items.length >= MAX_DIR_ENTRIES) {
+      truncated = true;
+      break;
+    }
+    // Symlinks stay out of the tree: following them could loop, or point at
+    // files outside the project folder the sandbox allows.
+    if (entry.isSymbolicLink()) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      items.push({ abs: full, type: 'directory' });
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    // Every file is listed, binaries and oversized files included, so the tree
+    // never looks like it lost something. `readable` only tells the panel
+    // whether the editor can open it.
+    const text = isTextCandidate(entry.name);
+    let size;
+    let readable = false;
+    if (text) {
+      try {
+        const info = await stat(full);
+        size = info.size;
+        readable = info.size <= MAX_TEXT_BYTES;
+      } catch { /* unreadable, still list it */ }
+    }
+    items.push({
+      abs: full,
+      type: 'file',
+      ...(size === undefined ? {} : { size }),
+      readable,
+    });
+  }
+
+  return { items, truncated };
+}
+
+/** Run `worker` over `list` with a small concurrency pool. */
+async function mapLimit(list, limit, worker) {
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, list.length) }, async () => {
+    while (cursor < list.length) {
+      const index = cursor;
+      cursor += 1;
+      await worker(list[index], index);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/** Every editable file under `root`, used to build the Ctrl+P index on demand. */
+async function listFilesRecursive(root) {
+  const paths = [];
+  let truncated = false;
 
   async function visit(dir, depth) {
-    if (depth > 12 || result.length >= 6000) return;
+    if (depth > MAX_TREE_DEPTH) {
+      truncated = true;
+      return;
+    }
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    entries.sort((a, b) =>
-      a.isDirectory() === b.isDirectory()
-        ? a.name.localeCompare(b.name)
-        : a.isDirectory() ? -1 : 1,
-    );
     for (const entry of entries) {
-      if (result.length >= 6000) break;
-      if (IGNORED_NAMES.has(entry.name) || entry.isSymbolicLink()) continue;
+      if (paths.length >= MAX_TREE_ENTRIES) {
+        truncated = true;
+        return;
+      }
+      if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        result.push({ abs: full, type: 'directory' });
         await visit(full, depth + 1);
-      } else if (entry.isFile() && isTextCandidate(entry.name)) {
-        try {
-          const info = await stat(full);
-          if (info.size > MAX_TEXT_BYTES) continue;
-          // Do not read file bodies while building the tree (avoids skipping
-          // locked/unreadable files and speeds up load_all).
-          result.push({ abs: full, type: 'file', size: info.size });
-        } catch { /* skip */ }
+        continue;
       }
+      if (entry.isFile() && isTextCandidate(entry.name)) paths.push(full);
     }
   }
 
-  await visit(folder, 0);
-  return result;
+  await visit(root, 0);
+
+  // Sizes are only needed to drop oversized files, so stat them in parallel
+  // instead of paying one round trip per file.
+  const files = [];
+  await mapLimit(paths, 64, async (full) => {
+    try {
+      const info = await stat(full);
+      if (info.size <= MAX_TEXT_BYTES) files.push({ abs: full, size: info.size });
+    } catch { /* skip */ }
+  });
+  files.sort((a, b) => a.abs.localeCompare(b.abs));
+  return { files, truncated };
 }
 
 function isTextCandidate(name) {
@@ -296,7 +375,7 @@ async function readDocument(absPath, allowedRoots) {
   const safe = await safeAbsPath(absPath, allowedRoots, { mustExist: true });
   const info = await stat(safe);
   if (!info.isFile()) throw new Error('请选择一个文件，而不是目录。');
-  if (info.size > MAX_TEXT_BYTES) throw new Error('文件超过 1 MB 的编辑器上限。');
+  if (info.size > MAX_TEXT_BYTES) throw new Error(`文件超过 ${MAX_TEXT_LABEL} 的编辑器上限。`);
   const bytes = await readFile(safe);
   if (bytes.includes(0)) throw new Error('该文件看起来是二进制文件，无法作为文本编辑。');
   let content;
@@ -369,12 +448,12 @@ server.registerTool('open_editor', {
 });
 
 /**
- * Load the full tree for all projects.
- * Returns a list of project groups, each with its file/folder tree.
+ * Load every project with the root level of each folder.
+ * Deeper levels are fetched by `list_dir` when the panel expands them.
  */
 server.registerTool('load_all', {
   title: '加载所有项目文件',
-  description: '读取 Antigravity 中所有项目的文件夹列表和文件树。',
+  description: '读取 Antigravity 中所有项目、文件夹及其根级内容；子目录按需展开。',
   inputSchema: {},
   _meta: appOnly,
 }, async () => {
@@ -386,9 +465,14 @@ server.registerTool('load_all', {
       projects.map(async (project) => {
         const folderTrees = await Promise.all(
           project.folders.map(async (folder) => {
-            const items = await listFolder(folder);
+            const { items, truncated } = await listChildren(folder);
             const git = await gitInfoForFolder(folder, allowedRoots, gitCache);
-            return git ? { folder, items, git } : { folder, items };
+            return {
+              folder,
+              items,
+              ...(truncated ? { truncated: true } : {}),
+              ...(git ? { git } : {}),
+            };
           }),
         );
         return { id: project.id, name: project.name, folders: folderTrees };
@@ -397,6 +481,63 @@ server.registerTool('load_all', {
     return {
       content: [{ type: 'text', text: '项目文件已加载。' }],
       structuredContent: { groups },
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+/** One directory level, fetched when the panel expands that folder. */
+server.registerTool('list_dir', {
+  title: '读取目录',
+  description: '读取文件夹下的直接子文件夹与可编辑文本文件，用于按需展开文件树。',
+  inputSchema: { abs: z.string().min(1).max(2000) },
+  _meta: appOnly,
+}, async ({ abs }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const safe = await safeAbsPath(abs, allowedRoots, { mustExist: true });
+    const info = await stat(safe);
+    if (!info.isDirectory()) throw new Error('该路径不是文件夹。');
+    const { items, truncated } = await listChildren(safe);
+    return {
+      content: [{ type: 'text', text: `已读取 ${items.length} 项。` }],
+      structuredContent: {
+        abs: safe,
+        items,
+        ...(truncated ? { truncated: true } : {}),
+      },
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+/** Every editable file of every project folder, fetched for Ctrl+P on demand. */
+server.registerTool('index_files', {
+  title: '建立文件索引',
+  description: '递归列出所有项目文件夹中的可编辑文本文件，供快速打开使用。',
+  inputSchema: {},
+  _meta: appOnly,
+}, async () => {
+  try {
+    const projects = await loadProjects();
+    const folders = await Promise.all(
+      projects.flatMap((project) => project.folders).map(async (folder) => {
+        const { files, truncated } = await listFilesRecursive(folder);
+        return { folder, files, ...(truncated ? { truncated: true } : {}) };
+      }),
+    );
+    return {
+      content: [{ type: 'text', text: `已索引 ${folders.length} 个文件夹。` }],
+      structuredContent: { folders },
     };
   } catch (error) {
     return {
@@ -447,7 +588,7 @@ server.registerTool('save_file', {
       throw new Error('文件在编辑期间已被外部修改。请重新加载后再保存。');
     }
     const data = new TextEncoder().encode(content);
-    if (data.byteLength > MAX_TEXT_BYTES) throw new Error('文件超过 1 MB 的编辑器上限。');
+    if (data.byteLength > MAX_TEXT_BYTES) throw new Error(`文件超过 ${MAX_TEXT_LABEL} 的编辑器上限。`);
     await writeFile(safe, data);
     const doc = await readDocument(safe, allowedRoots);
     return {

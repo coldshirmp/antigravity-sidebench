@@ -539,12 +539,21 @@
   .tree-row:hover .kind, .tree-row[aria-selected="true"] .kind { color: var(--fg-soft); }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tree-row .badge { margin-left: var(--space-2xs); }
+  /* 二进制或超大文件：仍然列出，但不可在编辑器中打开 */
+  .tree-row.unreadable .name { color: var(--fg-mute); }
 
   .hint {
     padding: var(--space-sm) var(--pad);
     color: var(--fg-mute);
     font-size: var(--fs-sm);
     line-height: 1.65;
+  }
+
+  /* 文件树里的“加载中 / 内容过多”提示，跟随层级缩进 */
+  .tree-hint {
+    padding-top: 2px;
+    padding-bottom: 2px;
+    line-height: 1.4;
   }
 
   /* ------------------------------------------------------ source control */

@@ -106,15 +106,19 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'Sidebench', version: '0.0.1' }, {});
+const app = new App({ name: 'Sidebench', version: '0.1.0' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
 const state = {
-  /** Array of { id, name, folders: [{ folder, items: [{abs, type, size}] }] } */
+  /** Array of { id, name, folders: [{ folder, items: [{abs, type, size}], git?, truncated? }] } */
   groups: [],
   selectedProjectId: '',
   expanded: new Set(),
+  /** 已读取的目录：key → { items, truncated }（展开时才请求，见 ensureDirLoaded） */
+  dirCache: new Map(),
+  /** 正在请求子项的目录 key */
+  dirLoading: new Set(),
   openAbs: '',
   version: '',
   dirty: false,
@@ -151,9 +155,16 @@ const state = {
   quickOpenAll: [],
   quickOpenResults: [],
   quickOpenActive: 0,
+  quickOpenBusy: false,
+  /** 快速打开索引是否已就绪（刷新后重新建立） */
+  quickOpenReady: false,
 };
 
 let codeEditor = null;
+/** 与服务端 MAX_TEXT_BYTES 对齐：超过此大小只能看名字，不能在编辑器里打开。 */
+const MAX_OPEN_MB = 8;
+/** 超过此大小的文件打开后会提示可能变慢。 */
+const LARGE_FILE_MB = 2;
 /** @type {ReturnType<typeof createTerminalManager> | null} */
 let termManager = null;
 
@@ -176,46 +187,80 @@ function normalizeAbs(abs) {
   return abs.replace(/\//g, '\\').replace(/\\+$/, '');
 }
 
+/** 跨平台比较键：统一正斜杠、去掉末尾分隔符并转小写 */
+function pathKey(abs) {
+  return abs.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
 function pathEquals(a, b) {
-  return normalizeAbs(a).toLowerCase() === normalizeAbs(b).toLowerCase();
+  return pathKey(a) === pathKey(b);
+}
+
+/** 目录缓存的键 */
+function dirKey(abs) {
+  return pathKey(abs);
 }
 
 function isExpandedPath(abs) {
-  const key = normalizeAbs(abs).toLowerCase();
+  const key = pathKey(abs);
   for (const entry of state.expanded) {
-    if (normalizeAbs(entry).toLowerCase() === key) return true;
+    if (pathKey(entry) === key) return true;
   }
   return false;
 }
 
 function rememberExpanded(abs) {
-  state.expanded.add(normalizeAbs(abs));
+  state.expanded.add(abs.replace(/[\\/]+$/, ''));
 }
 
 function findRootFolderFor(abs) {
+  const target = pathKey(abs);
   for (const group of state.groups) {
     for (const { folder } of group.folders) {
-      const sep = pathSepFor(folder);
-      const root = normalizeAbs(folder);
-      const target = normalizeAbs(abs);
-      if (target === root || target.startsWith(`${root}${sep}`)) return folder;
+      const rootKey = pathKey(folder);
+      if (target === rootKey || target.startsWith(`${rootKey}/`)) return folder;
     }
   }
   return '';
 }
 
-function expandPathTo(abs) {
+/** 找到包含某个路径的所有文件夹条目（同一文件夹可能被多个项目引用）。 */
+function findFolderEntries(abs) {
+  const out = [];
+  const target = pathKey(abs);
+  for (const group of state.groups ?? []) {
+    for (const entry of group.folders ?? []) {
+      const rootKey = pathKey(entry.folder);
+      if (target !== rootKey && !target.startsWith(`${rootKey}/`)) continue;
+      out.push({ group, entry, root: entry.folder.replace(/[\\/]+$/, '') });
+    }
+  }
+  return out;
+}
+
+function findFolderEntry(abs) {
+  const entries = findFolderEntries(abs);
+  return entries.reduce((best, item) => (!best || item.root.length > best.root.length ? item : best), null);
+}
+
+async function expandPathTo(abs) {
   const root = findRootFolderFor(abs);
   if (!root) return;
-  const sep = pathSepFor(root);
-  rememberExpanded(root);
-  const rel = normalizeAbs(abs).slice(normalizeAbs(root).length + 1);
+  const rootPath = root.replace(/[\\/]+$/, '');
+  const sep = pathSepFor(rootPath);
+  rememberExpanded(rootPath);
+  const absClean = abs.replace(/[\\/]+$/, '');
+  const rel = absClean.length > rootPath.length ? absClean.slice(rootPath.length) : '';
   const parts = rel.split(/[\\/]/).filter(Boolean);
-  let current = normalizeAbs(root);
+  const chain = [rootPath];
+  let current = rootPath;
   for (let i = 0; i < parts.length - 1; i++) {
     current = `${current}${sep}${parts[i]}`;
     rememberExpanded(current);
+    chain.push(current);
   }
+  // 子目录按需读取，逐层补齐后路径才会在树里可见。
+  for (const dir of chain) await ensureDirLoaded(dir);
 }
 
 function parentOf(abs) {
@@ -1196,11 +1241,10 @@ function findGroupById(id) {
 
 function isAbsInProject(abs, group) {
   if (!group) return false;
+  const target = pathKey(abs);
   for (const { folder } of group.folders) {
-    const sep = pathSepFor(folder);
-    const root = normalizeAbs(folder);
-    const target = normalizeAbs(abs);
-    if (target === root || target.startsWith(`${root}${sep}`)) return true;
+    const rootKey = pathKey(folder);
+    if (target === rootKey || target.startsWith(`${rootKey}/`)) return true;
   }
   return false;
 }
@@ -1367,7 +1411,7 @@ function renderTree() {
     return;
   }
 
-  group.folders.forEach(({ folder, items, git }, index) => {
+  group.folders.forEach(({ folder, git, truncated }, index) => {
     // Each registered folder gets its own block so shared folders stay distinguishable.
     const block = document.createElement('div');
     block.className = 'folder-block';
@@ -1386,20 +1430,24 @@ function renderTree() {
 
     if (isExpanded) {
       if (git?.repoRoot) block.append(buildScmPanel(git));
-      renderItems(items, folder, 1, git, block);
+      renderChildren(folder, 1, git, block);
+      if (truncated) appendHintRow(block, 1, '目录内容过多，未完整显示。');
     }
     el.tree.append(block);
   });
 }
 
-function renderItems(items, rootFolder, baseDepth, git, parent) {
-  const sep = pathSepFor(rootFolder);
-  for (const item of items) {
-    if (!item.abs.startsWith(`${rootFolder}${sep}`) && !normalizeAbs(item.abs).toLowerCase().startsWith(normalizeAbs(rootFolder).toLowerCase() + sep.toLowerCase())) continue;
-    const rel = item.abs.slice(rootFolder.length + 1);
-    const depth = baseDepth + rel.split(/[\\/]/).length - 1;
-    if (!isItemVisible(item.abs, rootFolder)) continue;
+/** 逐层渲染：子项始终紧跟在父文件夹下面，而不是追加到树尾。 */
+function renderChildren(dirAbs, depth, git, parent) {
+  const key = dirKey(dirAbs);
+  if (state.dirLoading.has(key)) {
+    appendHintRow(parent, depth, '加载中…');
+    return;
+  }
+  const entry = state.dirCache.get(key);
+  if (!entry) return;
 
+  for (const item of entry.items) {
     const isExpanded = item.type === 'directory' ? isExpandedPath(item.abs) : false;
     const badge = item.type === 'file' && git ? gitBadgeForAbs(git, item.abs) : '';
     const row = makeRow({
@@ -1411,22 +1459,30 @@ function renderItems(items, rootFolder, baseDepth, git, parent) {
       gitBadge: badge,
       onClick: item.type === 'directory'
         ? () => toggleFolder(item.abs)
-        : () => openFile(item.abs),
+        : item.readable === false
+          ? () => toast(`该文件是二进制或超过 ${MAX_OPEN_MB} MB，无法在编辑器中打开。`)
+          : () => openFile(item.abs),
     });
     parent.append(row);
+    if (item.type === 'file' && item.readable === false) {
+      row.classList.add('unreadable');
+      row.title = `${item.abs}\n二进制或超过 ${MAX_OPEN_MB} MB，无法在编辑器中打开`;
+    }
+    if (item.type === 'directory' && isExpanded) {
+      renderChildren(item.abs, depth + 1, git, parent);
+    }
   }
+
+  if (!entry.items.length) appendHintRow(parent, depth, '空文件夹');
 }
 
-function isItemVisible(abs, rootFolder) {
-  const sep = pathSepFor(rootFolder);
-  const rel = abs.slice(rootFolder.length + 1);
-  const parts = rel.split(/[\\/]/);
-  let current = normalizeAbs(rootFolder);
-  for (let index = 0; index < parts.length - 1; index++) {
-    current = `${current}${sep}${parts[index]}`;
-    if (!isExpandedPath(current)) return false;
-  }
-  return true;
+/** 文件树里的缩进提示行（加载中 / 内容过多）。 */
+function appendHintRow(parent, depth, text) {
+  const hint = document.createElement('div');
+  hint.className = 'hint tree-hint';
+  hint.style.paddingLeft = `${4 + depth * 14}px`;
+  hint.textContent = text;
+  parent.append(hint);
 }
 
 function makeRow({ abs, type, label, depth, isExpanded, onClick, gitBadge = '', isRoot = false }) {
@@ -1688,17 +1744,52 @@ async function runGitRevertIfPending() {
 
 function toggleFolder(abs) {
   if (isExpandedPath(abs)) {
-    const key = normalizeAbs(abs).toLowerCase();
+    const key = pathKey(abs);
     for (const entry of [...state.expanded]) {
-      const ek = normalizeAbs(entry).toLowerCase();
-      if (ek === key || ek.startsWith(`${key}\\`) || ek.startsWith(`${key}/`)) {
-        state.expanded.delete(entry);
-      }
+      const ek = pathKey(entry);
+      if (ek === key || ek.startsWith(`${key}/`)) state.expanded.delete(entry);
     }
-  } else {
-    rememberExpanded(abs);
+    renderTree();
+    return;
   }
+  rememberExpanded(abs);
   renderTree();
+  void ensureDirLoaded(abs);
+}
+
+/** 展开目录时才向服务端要子项；已经读过的目录直接用缓存。 */
+async function ensureDirLoaded(abs) {
+  const key = dirKey(abs);
+  if (state.dirCache.has(key) || state.dirLoading.has(key)) return;
+  const targets = findFolderEntries(abs);
+  if (!targets.length) return;
+
+  state.dirLoading.add(key);
+  renderTree();
+  setStatus('正在读取目录…');
+  try {
+    const data = await callTool('list_dir', { abs });
+    const items = Array.isArray(data.items) ? data.items : [];
+    state.dirCache.set(key, { items, truncated: Boolean(data.truncated) });
+    if (data.truncated) {
+      for (const found of targets) found.entry.truncated = true;
+    }
+  } catch (error) {
+    toast(error.message || '读取目录失败');
+  } finally {
+    state.dirLoading.delete(key);
+    renderTree();
+    renderStatus();
+  }
+}
+
+/** 刷新后重新读取之前展开过的目录，保证展开状态不变。 */
+async function reloadExpandedDirs() {
+  const dirs = [...state.expanded].filter((abs) => {
+    const found = findFolderEntry(abs);
+    return found && dirKey(found.root) !== dirKey(abs);
+  });
+  for (const abs of dirs) await ensureDirLoaded(abs);
 }
 
 /* ------------------------------------------------------------------ loading */
@@ -1708,8 +1799,17 @@ async function loadAll(quiet = false) {
   try {
     const data = await callTool('load_all');
     state.groups = data.groups ?? [];
+    // 目录缓存随刷新重置；根目录直接用 load_all 的结果。
+    state.dirCache = new Map();
+    state.dirLoading = new Set();
+    state.quickOpenAll = [];
+    state.quickOpenReady = false;
     for (const g of state.groups) {
       for (const f of g.folders) {
+        state.dirCache.set(dirKey(f.folder), {
+          items: Array.isArray(f.items) ? f.items : [],
+          truncated: Boolean(f.truncated),
+        });
         if (f.git?.dirtyCount > 0 && f.git.repoRoot) {
           state.scmExpanded.add(repoKey(f.git.repoRoot));
         }
@@ -1717,29 +1817,22 @@ async function loadAll(quiet = false) {
     }
     populateProjectSelect();
     renderTree();
-    const fileCount = state.groups.reduce(
-      (sum, g) => sum + g.folders.reduce(
-        (s, f) => s + f.items.filter((i) => i.type === 'file').length,
-        0,
-      ),
-      0,
-    );
-    const active = findGroupById(state.selectedProjectId);
-    const activeFiles = active
-      ? active.folders.reduce(
-        (s, f) => s + f.items.filter((i) => i.type === 'file').length,
-        0,
-      )
-      : 0;
-    setStatus(
-      active
-        ? `${active.name} · ${activeFiles} 个文件（共 ${state.groups.length} 个项目 / ${fileCount} 个文件）`
-        : `${state.groups.length} 个项目 · ${fileCount} 个可编辑文件`,
-    );
+    renderStatus();
+    // 刷新后把之前展开过的目录重新读回来，折叠状态不变。
+    if (state.expanded.size) await reloadExpandedDirs();
   } catch (error) {
     setStatus('读取项目失败');
     if (!quiet) toast(error.message || '读取项目失败');
   }
+}
+
+function renderStatus() {
+  const active = findGroupById(state.selectedProjectId);
+  if (!active) {
+    setStatus(`${state.groups.length} 个项目`);
+    return;
+  }
+  setStatus(`${active.name} · ${active.folders.length} 个文件夹 · 共 ${state.groups.length} 个项目`);
 }
 
 /* ------------------------------------------------------------------ editor */
@@ -1774,7 +1867,7 @@ async function openFile(abs) {
 
   setStatus('正在打开文件…');
   try {
-    expandPathTo(abs);
+    await expandPathTo(abs);
     const doc = await callTool('read_file', { abs });
     if (typeof doc.content !== 'string') {
       throw new Error('未收到文件内容');
@@ -1784,6 +1877,9 @@ async function openFile(abs) {
     state.dirty = false;
     state.conflicted = false;
     applyDocToEditor(doc.abs, doc.content);
+    if (doc.bytes > LARGE_FILE_MB * 1_000_000) {
+      toast(`文件较大（${formatSize(doc.bytes)}），编辑器可能会变慢。`);
+    }
     switchViewMode('editor');
     el.code.classList.remove('hidden');
     el.empty.classList.add('hidden');
@@ -1803,21 +1899,22 @@ async function openFile(abs) {
 const QUICK_OPEN_LIMIT = 60;
 
 /** 跨项目展开为扁平文件列表（共享文件夹只保留一份）。 */
-function quickOpenIndex() {
+function quickOpenIndex(indexFolders) {
   const out = [];
   const seen = new Set();
+  const byFolder = new Map((indexFolders ?? []).map((entry) => [dirKey(entry.folder), entry.files ?? []]));
   for (const group of state.groups ?? []) {
     for (const folderEntry of group.folders ?? []) {
       const root = normalizeAbs(folderEntry.folder);
-      for (const item of folderEntry.items ?? []) {
-        if (item.type !== 'file') continue;
-        const abs = normalizeAbs(item.abs);
+      const files = byFolder.get(dirKey(folderEntry.folder)) ?? [];
+      for (const file of files) {
+        const abs = normalizeAbs(file.abs);
         const key = abs.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
         const rel = abs.length > root.length + 1 ? abs.slice(root.length + 1) : basename(abs);
         out.push({
-          abs: item.abs,
+          abs: file.abs,
           label: basename(abs),
           rel: rel.replace(/\\/g, '/'),
           projectId: group.id,
@@ -1827,6 +1924,24 @@ function quickOpenIndex() {
     }
   }
   return out;
+}
+
+/** 第一次按 Ctrl+P 时才让服务端遍历目录；刷新后缓存作废。 */
+async function buildQuickOpenIndex() {
+  if (state.quickOpenBusy) return;
+  state.quickOpenBusy = true;
+  renderQuickOpen();
+  try {
+    const data = await callTool('index_files');
+    state.quickOpenAll = quickOpenIndex(data.folders ?? []);
+    state.quickOpenReady = true;
+  } catch (error) {
+    state.quickOpenAll = [];
+    toast(error.message || '无法建立文件索引');
+  } finally {
+    state.quickOpenBusy = false;
+    if (!el.quickOpen.classList.contains('hidden')) renderQuickOpen();
+  }
 }
 
 /** 子序列模糊匹配（类似 VS Code 的打分）；不匹配返回 null。 */
@@ -1930,7 +2045,9 @@ function renderQuickOpen() {
   if (!results.length) {
     const empty = document.createElement('div');
     empty.className = 'quick-open-empty';
-    empty.textContent = state.quickOpenAll.length ? '没有匹配的文件' : '没有可打开的文件';
+    empty.textContent = state.quickOpenBusy
+      ? '正在建立文件索引…'
+      : state.quickOpenAll.length ? '没有匹配的文件' : '没有可打开的文件';
     el.quickOpenList.append(empty);
   } else {
     results.forEach(({ entry, nameHit, pathHit }, index) => {
@@ -1983,13 +2100,13 @@ function openQuickOpen() {
     el.quickOpenInput.select();
     return;
   }
-  // 每次打开都重建索引，保证新建/删除文件后结果是最新的。
-  state.quickOpenAll = quickOpenIndex();
+  // 第一次打开时才建立索引，之后直接用缓存；刷新会清空缓存。
   state.quickOpenResults = [];
   state.quickOpenActive = 0;
   el.quickOpenInput.value = '';
   el.quickOpen.classList.remove('hidden');
-  renderQuickOpen();
+  if (state.quickOpenReady) renderQuickOpen();
+  else void buildQuickOpenIndex();
   el.quickOpenInput.focus();
 }
 
@@ -2342,6 +2459,9 @@ el.refresh.addEventListener('click', async () => {
       state.dirty = false;
       state.conflicted = false;
       applyDocToEditor(doc.abs, doc.content);
+      if (doc.bytes > LARGE_FILE_MB * 1_000_000) {
+        toast(`文件较大（${formatSize(doc.bytes)}），编辑器可能会变慢。`);
+      }
       el.save.disabled = true;
       setFileState(basename(doc.abs), 'saved');
     } catch {

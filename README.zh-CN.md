@@ -15,7 +15,8 @@ Sidebench 是一个 [Antigravity](https://antigravity.google) 插件，把右侧
 ## 功能
 
 - **多项目统一文件树**：读取 `~/.gemini/config/projects/*.json`，按项目名分组；同一文件夹被多个
-  项目引用时会分别出现在各自项目下，编辑任意一处即同一文件。
+  项目引用时会分别出现在各自项目下，编辑任意一处即同一文件。目录随展开逐层读取，`node_modules`
+  这类大目录在打开前不占开销。
 - **Monaco 编辑器**：js/ts/vue/json/html/css/md 以及 py/java/cpp/php/rs/sql 等常见文本格式的语法高亮；
   支持关键字补全、查找替换、小地图与字体连字。
 - **安全的手动保存**：`Ctrl+S` 经由本地 MCP 服务写入，写前校验内容哈希，外部改动不会被静默覆盖。
@@ -85,8 +86,8 @@ Sidebench 是一个 [Antigravity](https://antigravity.google) 插件，把右侧
 
 - 读写全部发生在 MCP 服务端，iframe 不直接访问文件系统。
 - 路径必须落在 Antigravity 已注册的项目文件夹内；`..` 穿越与项目目录之外的路径一律拒绝。
-- 跳过二进制与非 UTF-8 内容；单文件上限 1 MB。
-- 文件树隐藏 `node_modules`、`.git`、`dist`、`build`、`coverage`、虚拟环境等目录。
+- 文件树列出全部文件，二进制与超大文件也在内；编辑器可以打开 8 MB 以内的 UTF-8 文本，其余会提示无法打开。
+- 文件树展示完整目录，包括 `node_modules`、`.git`、`dist`、`build`、虚拟环境等；只跳过符号链接，避免树中的链接指向项目文件夹之外。
 - 终端以你的用户身份和完整 shell 权限运行，在其中的操作等同于在本机任何终端里的操作。
 
 ## 字体

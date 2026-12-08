@@ -16,6 +16,8 @@ English · [简体中文](README.zh-CN.md)
 
 - **One tree for all projects** — reads `~/.gemini/config/projects/*.json` and groups every project by
   name; folders shared by several projects show up under each of them and edit the same files.
+  Folders are read one level at a time as you expand them, so a huge `node_modules` or `.git` costs
+  nothing until you open it.
 - **Monaco editor** — syntax highlighting for js/ts/vue/json/html/css/md, plus py/java/cpp/php/rs/sql
   and other common text formats; keyword completion, find/replace, optional minimap and ligatures.
 - **Safe manual save** — `Ctrl+S` writes through the local MCP server and verifies a content hash first,
@@ -87,9 +89,10 @@ because storage inside the panel iframe is not always available.
 - All file access happens in the MCP server; the iframe never touches the filesystem.
 - Every path must resolve inside a project folder Antigravity has registered — `..` traversal and paths
   outside those roots are rejected.
-- Binary and non-UTF-8 files are skipped; a single file is capped at 1 MB.
-- `node_modules`, `.git`, `dist`, `build`, `coverage`, virtualenvs and similar directories are hidden
-  from the tree.
+- Every file appears in the tree, binaries and oversized files included. Opening is limited to UTF-8
+  text up to 8 MB; anything else says it cannot be opened in the editor.
+- The tree lists everything — `node_modules`, `.git`, `dist`, `build`, virtualenvs and the rest. Only
+  symlinks are skipped, so nothing in the tree can point outside the project folder.
 - The terminal runs with your user account and full shell privileges. Treat commands typed there like
   commands typed in any other terminal.
 
