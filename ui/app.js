@@ -116,7 +116,7 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'antigravity-sidebench', version: '0.0.5' }, {});
+const app = new App({ name: 'antigravity-sidebench', version: '0.0.6' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
@@ -2276,43 +2276,74 @@ async function openFile(abs) {
 
 const QUICK_OPEN_LIMIT = 60;
 
-/** 跨项目展开为扁平文件列表（共享文件夹只保留一份）。 */
-function quickOpenIndex(indexFolders) {
-  const out = [];
-  const seen = new Set();
-  const byFolder = new Map((indexFolders ?? []).map((entry) => [dirKey(entry.folder), entry.files ?? []]));
+/** 文件夹 → 所属项目（与文件树的归类规则一致，共享文件夹取第一个项目）。 */
+function quickOpenOwner(folder) {
+  const key = dirKey(folder);
   for (const group of state.groups ?? []) {
     for (const folderEntry of group.folders ?? []) {
-      const root = normalizeAbs(folderEntry.folder);
-      const files = byFolder.get(dirKey(folderEntry.folder)) ?? [];
-      for (const file of files) {
-        const abs = normalizeAbs(file.abs);
-        const key = abs.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const rel = abs.length > root.length + 1 ? abs.slice(root.length + 1) : basename(abs);
-        out.push({
-          abs: file.abs,
-          kind: file.kind || '',
-          label: basename(abs),
-          rel: rel.replace(/\\/g, '/'),
+      if (dirKey(folderEntry.folder) === key) {
+        return {
+          root: normalizeAbs(folderEntry.folder),
           projectId: group.id,
           project: group.name,
-        });
+        };
       }
     }
   }
-  return out;
+  return null;
 }
 
-/** 第一次按 Ctrl+P 时才让服务端遍历目录；刷新后缓存作废。 */
+/** 把一条索引记录展开后追加到快速打开列表（跨项目、跨页去重）。 */
+function appendQuickOpenEntry(file, owner, seen) {
+  const abs = normalizeAbs(file.abs);
+  const key = abs.toLowerCase();
+  if (seen.has(key)) return;
+  seen.add(key);
+  const rel = abs.length > owner.root.length + 1 ? abs.slice(owner.root.length + 1) : basename(abs);
+  state.quickOpenAll.push({
+    abs: file.abs,
+    kind: file.kind || '',
+    label: basename(abs),
+    rel: rel.replace(/\\/g, '/'),
+    projectId: owner.projectId,
+    project: owner.project,
+  });
+}
+
+/** 第一次按 Ctrl+P 时才让服务端遍历目录；索引较大，逐页取回并累加（刷新后缓存作废）。 */
 async function buildQuickOpenIndex() {
   if (state.quickOpenBusy) return;
   state.quickOpenBusy = true;
+  state.quickOpenReady = false;
+  state.quickOpenAll = [];
   renderQuickOpen();
+  const seen = new Set();
+  const owners = new Map();
+  let lastRender = Date.now();
   try {
-    const data = await callTool('index_files');
-    state.quickOpenAll = quickOpenIndex(data.folders ?? []);
+    let cursor = null;
+    let pages = 0;
+    do {
+      const data = await callTool('index_files', cursor ? { cursor } : {});
+      for (const entry of data.folders ?? []) {
+        const key = dirKey(entry.folder);
+        let owner = owners.get(key);
+        if (owner === undefined) {
+          owner = quickOpenOwner(entry.folder);
+          owners.set(key, owner);
+        }
+        if (!owner) continue;
+        for (const file of entry.files ?? []) appendQuickOpenEntry(file, owner, seen);
+      }
+      // 大索引有上百页；筛选要对全量列表打分，渲染节流到 250ms。
+      if (Date.now() - lastRender > 250) {
+        lastRender = Date.now();
+        if (!el.quickOpen.classList.contains('hidden')) renderQuickOpen();
+      }
+      cursor = data.next || null;
+      pages += 1;
+      if (pages > 2_000) throw new Error('文件索引过大，已停止建立');
+    } while (cursor);
     state.quickOpenReady = true;
   } catch (error) {
     state.quickOpenAll = [];

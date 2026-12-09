@@ -62,7 +62,7 @@ jobs:
             Built from `${{ env.TAG }}` by GitHub Actions. Files, Git, previews and a terminal for every Antigravity project — in the side panel.
 
             **What's inside**
-            - Multi-project file tree with Monaco editor, hash-checked save (`Ctrl+S`) and `Ctrl+P` quick open
+            - Multi-project file tree with Monaco editor, hash-checked save (`Ctrl+S`) and a paged `Ctrl+P` quick open that skips `node_modules` and build output (`SIDEBENCH_INDEX_ALL=1` indexes everything)
             - Image, SVG and README previews: PNG/JPG/GIF/WebP/BMP up to 10 MB, rendered Markdown with relative images inlined and remote images fetched by the local server, one-click switch back to source
             - Per-folder Git: status, stage/unstage, commit, pull/push, revert, diff, log, show, branches, checkout
             - Integrated PowerShell 7 terminal with multiple tabs

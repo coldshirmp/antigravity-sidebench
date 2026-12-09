@@ -56,6 +56,28 @@ const MAX_TEXT_LABEL = `${MAX_TEXT_BYTES / 1_000_000} MB`;
 const MAX_TREE_DEPTH = 32;
 const MAX_TREE_ENTRIES = 60_000;
 const MAX_DIR_ENTRIES = 5_000;
+// Ctrl+P 索引跳过的依赖/构建目录：这些目录几乎不会有人用快速打开去找源码，
+// 却往往占掉索引的绝大多数条目（一个 node_modules 就上万）。只影响索引，
+// 左侧文件树依旧完整展示；需要搜依赖时可设 SIDEBENCH_INDEX_ALL=1 关掉跳过。
+const INDEX_SKIP_DIRS = new Set([
+  // 依赖
+  'node_modules', 'bower_components', 'jspm_packages', 'vendor', 'pods', 'site-packages',
+  // 构建产物
+  'dist', 'out', 'build', 'obj', 'target', 'coverage',
+  '.next', '.nuxt', '.output', '.svelte-kit', '.angular', '.nx', '.turbo', '.parcel-cache',
+  '.vercel', '.netlify', '.expo', '.dart_tool', '.gradle', '.terraform', 'deriveddata',
+  // 缓存与虚拟环境
+  '.git', '.hg', '.svn', '.cache', '.yarn', '.pnpm-store', '.nyc_output',
+  '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox',
+  '.venv', 'venv', 'virtualenv',
+]);
+const INDEX_INCLUDE_ALL = /^(?:1|true|yes|on)$/i.test(process.env.SIDEBENCH_INDEX_ALL?.trim() || '');
+// 一页只回一小段：宿主的 JSON-RPC 单行有上限，整份索引直接返回会撑爆一帧并断开连接。
+// 按字节切页，客户端拿 next 游标循环取完为止。
+const INDEX_PAGE_BYTES = 128 * 1024;
+const INDEX_PAGE_ENTRIES = 4_000;
+// 翻页期间目录遍历结果缓存，避免每一页都重新扫盘；过期后下次 Ctrl+P 重新建立。
+const INDEX_CACHE_TTL_MS = 60_000;
 const TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.mdx', '.markdown',
   '.json', '.jsonc', '.json5', '.yaml', '.yml', '.toml', '.ini',
@@ -309,7 +331,10 @@ async function mapLimit(list, limit, worker) {
   await Promise.all(runners);
 }
 
-/** Every openable file under `root`, used to build the Ctrl+P index on demand. */
+/**
+ * Every openable file under `root`, used to build the Ctrl+P index on demand.
+ * 依赖/构建/缓存目录整棵跳过（见 INDEX_SKIP_DIRS）；SIDEBENCH_INDEX_ALL=1 时全量遍历。
+ */
 async function listFilesRecursive(root) {
   const paths = [];
   let truncated = false;
@@ -333,6 +358,8 @@ async function listFilesRecursive(root) {
       if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        // 依赖/构建/缓存目录整棵跳过：它们占条目绝大多数，却不是要编辑的源码。
+        if (!INDEX_INCLUDE_ALL && INDEX_SKIP_DIRS.has(entry.name.toLowerCase())) continue;
         await visit(full, depth + 1);
         continue;
       }
@@ -350,7 +377,8 @@ async function listFilesRecursive(root) {
       const info = await stat(full);
       const kind = fileKind(full);
       const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
-      if (info.size <= limit) files.push({ abs: full, size: info.size, kind });
+      // 只回路径与类型：体积只用于这里过滤，客户端不需要，少一份就少一截帧。
+      if (info.size <= limit) files.push({ abs: full, kind });
     } catch { /* skip */ }
   });
   files.sort((a, b) => a.abs.localeCompare(b.abs));
@@ -449,7 +477,7 @@ async function fetchRemoteImage(rawUrl) {
       const response = await fetch(current, {
         redirect: 'manual',
         signal: controller.signal,
-        headers: { accept: 'image/*', 'user-agent': 'antigravity-sidebench/0.0.5' },
+        headers: { accept: 'image/*', 'user-agent': 'antigravity-sidebench/0.0.6' },
       });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');
@@ -678,24 +706,82 @@ server.registerTool('list_dir', {
   }
 });
 
-/** Every editable file of every project folder, fetched for Ctrl+P on demand. */
+/** folder → 已遍历的可编辑文件；翻页与二次打开都复用这份缓存。 */
+const indexFolderCache = new Map();
+
+async function indexedFolder(folder) {
+  const cached = indexFolderCache.get(folder);
+  if (cached && Date.now() - cached.at < INDEX_CACHE_TTL_MS) return cached;
+  const { files, truncated } = await listFilesRecursive(folder);
+  const entry = { at: Date.now(), files, truncated };
+  indexFolderCache.set(folder, entry);
+  return entry;
+}
+
+/** 解析 `<文件夹序号>:<文件序号>` 进度；无效时报错。 */
+function parseIndexCursor(cursor, folderCount) {
+  if (!cursor) return { folderIndex: 0, fileIndex: 0 };
+  const match = /^(\d{1,9}):(\d{1,9})$/.exec(String(cursor).trim());
+  if (!match) throw new Error('无效的索引位置。');
+  const folderIndex = Number(match[1]);
+  const fileIndex = Number(match[2]);
+  if (folderIndex > folderCount) throw new Error('无效的索引位置。');
+  return { folderIndex, fileIndex };
+}
+
+/**
+ * Every editable file of every project folder, fetched for Ctrl+P on demand.
+ * The index can be tens of megabytes on a machine with a few `node_modules`,
+ * far beyond what one JSON-RPC frame may carry, so it is returned in pages:
+ * pass the `next` cursor back to continue where the last page stopped.
+ */
 server.registerTool('index_files', {
   title: '建立文件索引',
-  description: '递归列出所有项目文件夹中的可编辑文本文件与可预览图片，供快速打开使用。',
-  inputSchema: {},
+  description: '分页递归列出所有项目文件夹中的可编辑文本文件与可预览图片（跳过依赖与构建目录），供快速打开使用；按返回的 next 继续取下一页。',
+  inputSchema: {
+    cursor: z.string().max(64).optional(),
+  },
   _meta: appOnly,
-}, async () => {
+}, async ({ cursor } = {}) => {
   try {
     const projects = await loadProjects();
-    const folders = await Promise.all(
-      projects.flatMap((project) => project.folders).map(async (folder) => {
-        const { files, truncated } = await listFilesRecursive(folder);
-        return { folder, files, ...(truncated ? { truncated: true } : {}) };
-      }),
-    );
+    // 同一文件夹可能被多个项目登记，只遍历一次，客户端再按项目归类。
+    const folders = [...new Set(projects.flatMap((project) => project.folders))];
+    let { folderIndex, fileIndex } = parseIndexCursor(cursor, folders.length);
+
+    const page = [];
+    let bytes = 0;
+    let total = 0;
+    // 每页按 JSON 体积切分；单个文件再长也至少占一格，保证游标一定前进。
+    while (folderIndex < folders.length && bytes < INDEX_PAGE_BYTES) {
+      const folder = folders[folderIndex];
+      const entry = await indexedFolder(folder);
+      const slice = [];
+      while (fileIndex < entry.files.length) {
+        const file = entry.files[fileIndex];
+        const cost = file.abs.length + 32;
+        if (slice.length && bytes + cost > INDEX_PAGE_BYTES) break;
+        if (slice.length >= INDEX_PAGE_ENTRIES) break;
+        slice.push(file);
+        bytes += cost;
+        fileIndex += 1;
+      }
+      if (slice.length) {
+        page.push({ folder, files: slice, ...(entry.truncated ? { truncated: true } : {}) });
+        total += slice.length;
+      }
+      if (fileIndex < entry.files.length) break;
+      folderIndex += 1;
+      fileIndex = 0;
+    }
+
+    const next = folderIndex < folders.length ? `${folderIndex}:${fileIndex}` : null;
     return {
-      content: [{ type: 'text', text: `已索引 ${folders.length} 个文件夹。` }],
-      structuredContent: { folders },
+      content: [{
+        type: 'text',
+        text: next ? `已索引 ${total} 个文件，继续取下一页。` : `已索引 ${total} 个文件。`,
+      }],
+      structuredContent: { folders: page, next, done: !next },
     };
   } catch (error) {
     return {

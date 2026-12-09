@@ -187,7 +187,7 @@ export default function App() {
             <IconLogo className="size-5" />
             <span className="whitespace-nowrap">antigravity-sidebench</span>
             <span className="hidden rounded-full border border-line px-2 py-px font-mono text-[10px] font-normal text-mute sm:inline">
-              0.0.5
+              0.0.6
             </span>
           </a>
 

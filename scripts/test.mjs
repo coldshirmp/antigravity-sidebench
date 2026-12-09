@@ -201,13 +201,32 @@ try {
   const distListing = (await client.callTool({ name: 'list_dir', arguments: { abs: distDir } })).structuredContent;
   check('list_dir lists dist file', (distListing.items ?? []).some((i) => i.abs === path.join(distDir, 'app.js')));
 
-  // Ctrl+P index covers files the loaded tree has not walked into.
-  const index = (await client.callTool({ name: 'index_files', arguments: {} })).structuredContent;
-  const indexedFiles = (index.folders ?? []).flatMap((f) => f.files ?? []);
+  // Ctrl+P index covers files the loaded tree has not walked into. It is
+  // returned in pages, so the client keeps asking until `next` is null.
+  const indexPages = [];
+  let indexCursor;
+  do {
+    const payload = (await client.callTool({
+      name: 'index_files',
+      arguments: indexCursor ? { cursor: indexCursor } : {},
+    })).structuredContent;
+    indexPages.push(payload);
+    indexCursor = payload.next;
+    if (indexPages.length > 50) throw new Error('index_files never finished paging');
+  } while (indexCursor);
+  const indexedFiles = indexPages.flatMap((page) => (page.folders ?? []).flatMap((f) => f.files ?? []));
   const indexed = indexedFiles.map((f) => f.abs);
+  check('index_files reports done', indexPages.at(-1)?.done === true);
+  check('index_files keeps one entry per file', new Set(indexed).size === indexed.length);
+  check('index_files page payload stays small',
+    indexPages.every((page) => Buffer.byteLength(JSON.stringify(page)) < 256 * 1024));
+  const rejected = await client.callTool({ name: 'index_files', arguments: { cursor: 'nope' } });
+  check('index_files rejects a bad cursor', rejected.isError === true);
   const svgAssetPath = path.join(projectA, 'assets', 'icon.svg');
   check('index_files includes index.ts', indexed.includes(tsPath));
-  check('index_files includes node_modules file', indexed.includes(path.join(nodeModulesDir, 'x', 'y.js')));
+  check('index_files skips node_modules', !indexed.includes(path.join(nodeModulesDir, 'x', 'y.js')));
+  check('index_files skips build output', !indexed.includes(path.join(distDir, 'app.js')));
+  check('index_files skips .git', !indexed.some((abs) => abs.includes(`${path.sep}.git${path.sep}`)));
   check('index_files excludes binary', !indexed.some((abs) => abs.endsWith('.bin')));
   check('index_files excludes oversized file', !indexed.includes(hugePath));
   check('index_files includes multi-megabyte file', indexed.includes(bigPath));

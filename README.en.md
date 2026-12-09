@@ -98,6 +98,9 @@ because storage inside the panel iframe is not always available.
   text up to 8 MB and images up to 10 MB; anything else says it cannot be opened.
 - The tree lists everything — `node_modules`, `.git`, `dist`, `build`, virtualenvs and the rest. Only
   symlinks are skipped, so nothing in the tree can point outside the project folder.
+- The `Ctrl+P` index only covers source: dependency, build and cache folders (`node_modules`, `.git`,
+  `dist`, `build`, virtualenvs, ...) are skipped as a whole, while the tree still shows them. Set
+  `SIDEBENCH_INDEX_ALL=1` before starting the server to index everything.
 - Remote images referenced by a README are fetched by the local MCP server (http/https only, 5 MB per
   image) and loopback/private addresses are refused; the panel itself never reaches the network.
 - The terminal runs with your user account and full shell privileges. Treat commands typed there like
