@@ -20,6 +20,10 @@ English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/a
   nothing until you open it.
 - **Monaco editor** — syntax highlighting for js/ts/vue/json/html/css/md, plus py/java/cpp/php/rs/sql
   and other common text formats; keyword completion, find/replace, optional minimap and ligatures.
+- **Image, SVG and README preview** — png/jpg/gif/webp/bmp/ico/avif images open right in the panel
+  (checkerboard backdrop, click to switch between fit and 1:1); `.svg` and README files render by
+  default with a one-click switch back to source, other Markdown starts in source; relative and
+  remote images inside a README are both shown in place.
 - **Safe manual save** — `Ctrl+S` writes through the local MCP server and verifies a content hash first,
   so an external change never gets silently overwritten.
 - **Diff and history** — working-tree diffs rendered with diff2html, per-file history and commit views.
@@ -27,11 +31,11 @@ English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/a
   branches and checkout, for each project folder that is a repository.
 - **Integrated terminal** — a real PTY running PowerShell 7 (`pwsh`), with multiple tabs and its own
   theme/font settings; independent of the agent session.
-- **Quick open** — `Ctrl+P` jumps to any file in the current project.
+- **Quick open** — `Ctrl+P` jumps to any file in the current project, images included.
 - **Appearance settings** — UI and code fonts, font sizes, density, light/dark theme (follows Antigravity
   by default), editor and terminal options, each restorable to its default.
-- **Agent-friendly** — `open_editor`, `load_all`, `read_file`, `save_file`, `create_file`, `terminal_*`,
-  `git_*` and `settings_*` tools let the agent do the same work from chat.
+- **Agent-friendly** — `open_editor`, `load_all`, `read_file`, `read_image`, `save_file`, `create_file`,
+  `terminal_*`, `git_*` and `settings_*` tools let the agent do the same work from chat.
 
 ## Requirements
 
@@ -68,6 +72,7 @@ After changing UI or server code, run `npm run build` again and restart the MCP 
 | Open a file | Click it in the tree, or `Ctrl+P` |
 | Save | `Ctrl+S` or the **Save** button |
 | New file | **New file** in the top bar |
+| Preview | **Source / Preview** switch at the right of the editor chrome |
 | Diff / history | Tabs above the editor |
 | Git | **Source control** section of the tree |
 | Terminal | **Terminal** tab, then `+` for another session |
@@ -90,9 +95,11 @@ because storage inside the panel iframe is not always available.
 - Every path must resolve inside a project folder Antigravity has registered — `..` traversal and paths
   outside those roots are rejected.
 - Every file appears in the tree, binaries and oversized files included. Opening is limited to UTF-8
-  text up to 8 MB; anything else says it cannot be opened in the editor.
+  text up to 8 MB and images up to 10 MB; anything else says it cannot be opened.
 - The tree lists everything — `node_modules`, `.git`, `dist`, `build`, virtualenvs and the rest. Only
   symlinks are skipped, so nothing in the tree can point outside the project folder.
+- Remote images referenced by a README are fetched by the local MCP server (http/https only, 5 MB per
+  image) and loopback/private addresses are refused; the panel itself never reaches the network.
 - The terminal runs with your user account and full shell privileges. Treat commands typed there like
   commands typed in any other terminal.
 

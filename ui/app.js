@@ -8,6 +8,7 @@ import './monaco-environment.js';
 import { createCodeEditor, preloadEditorFont, refreshMonacoAppearance, setDiagReporter } from './monaco-setup.js';
 import { renderFileDiff2Html, renderFileDiffBody } from './diff2html-view.js';
 import { hydrateIcons, icon, iconEl, fileIconName } from './icons.js';
+import { renderMarkdown, isMarkdownLink, resolveRelative } from './markdown-view.js';
 import { createTerminalManager } from './terminal-ui.js';
 import {
   applyStoredSidebarWidths,
@@ -70,6 +71,15 @@ const el = {
   tabDiff: $('tabDiff'),
   tabHistory: $('tabHistory'),
   paneEditor: $('paneEditor'),
+  viewToggle: $('viewToggle'),
+  viewSourceBtn: $('viewSourceBtn'),
+  viewPreviewBtn: $('viewPreviewBtn'),
+  preview: $('preview'),
+  previewImage: $('previewImage'),
+  previewImageEl: $('previewImageEl'),
+  previewMarkdown: $('previewMarkdown'),
+  previewNotice: $('previewNotice'),
+  previewNoticeText: $('previewNoticeText'),
   paneDiff: $('paneDiff'),
   paneHistory: $('paneHistory'),
   terminalSubTabs: $('terminalSubTabs'),
@@ -106,7 +116,7 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'antigravity-sidebench', version: '0.0.4' }, {});
+const app = new App({ name: 'antigravity-sidebench', version: '0.0.5' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
@@ -138,6 +148,18 @@ const state = {
   revertTarget: '',
   /** editor | diff | history */
   viewMode: 'editor',
+  /** text | image —— 图片走预览通道，不进编辑器 */
+  docKind: 'text',
+  /** source | preview —— Markdown / SVG 的当前查看方式 */
+  fileView: 'source',
+  /** pathKey(abs) → data URL，图片预览与 README 相对图片共用 */
+  imageCache: new Map(),
+  imageMeta: null,
+  imageBytes: 0,
+  imageError: '',
+  /** 递增令牌：内容变化后丢弃过期的 Markdown 渲染 */
+  mdRenderToken: 0,
+  mdTimer: null,
   /** editor | terminal — 最顶栏工作区 */
   surfaceMode: 'editor',
   diffContext: null,
@@ -163,6 +185,12 @@ const state = {
 let codeEditor = null;
 /** 与服务端 MAX_TEXT_BYTES 对齐：超过此大小只能看名字，不能在编辑器里打开。 */
 const MAX_OPEN_MB = 8;
+/** 图片预览上限（与服务端 MAX_IMAGE_BYTES 对齐）。 */
+const MAX_IMAGE_MB = 10;
+/** 图片类扩展名：这些文件只能预览，不能在编辑器里编辑。 */
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif']);
+/** Markdown 类扩展名：支持「源码 / 预览」切换。 */
+const MARKDOWN_EXT = new Set(['md', 'mdx', 'markdown']);
 /** 超过此大小的文件打开后会提示可能变慢。 */
 const LARGE_FILE_MB = 2;
 /** @type {ReturnType<typeof createTerminalManager> | null} */
@@ -174,6 +202,34 @@ function editorValue() {
 
 function setEditorValue(text, options) {
   codeEditor?.setValue(text, options);
+}
+
+function extOfPath(abs) {
+  const match = String(abs || '').match(/\.([^.\\/]+)$/);
+  return match ? match[1].toLowerCase() : '';
+}
+
+function isImagePath(abs) {
+  return IMAGE_EXT.has(extOfPath(abs));
+}
+
+function isMarkdownPath(abs) {
+  return MARKDOWN_EXT.has(extOfPath(abs));
+}
+
+function isSvgPath(abs) {
+  return extOfPath(abs) === 'svg';
+}
+
+/** 支持「源码 / 预览」切换的文件（Markdown 与 SVG）。 */
+function canPreviewInPlace(abs) {
+  return Boolean(abs) && (isMarkdownPath(abs) || isSvgPath(abs));
+}
+
+/** README 与 SVG 默认先看渲染结果，其余 Markdown 从源码开始。 */
+function defaultsToPreview(abs) {
+  const name = basename(abs).toLowerCase();
+  return isSvgPath(abs) || (isMarkdownPath(abs) && name.startsWith('readme'));
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -591,6 +647,7 @@ function updatePaneTabs() {
   el.paneEditor.classList.toggle('hidden', state.viewMode !== 'editor');
   el.paneDiff.classList.toggle('hidden', state.viewMode !== 'diff');
   el.paneHistory.classList.toggle('hidden', state.viewMode !== 'history');
+  updateViewToggle();
 }
 
 function updateSurfaceChrome() {
@@ -701,6 +758,15 @@ function diffFileKey(file) {
   return (file.abs || file.rel || '').toLowerCase();
 }
 
+/** 对比页里代替 diff 内容的说明（图片等无法逐行对比的文件）。 */
+function diffImageNotice() {
+  const box = document.createElement('div');
+  box.className = 'hint';
+  box.style.padding = '16px 12px';
+  box.textContent = '图片文件不支持文本对比，可在文件视图中直接预览。';
+  return box;
+}
+
 function renderAllDiffFiles(data) {
   if (!el.diffAllFiles) return;
   el.diffAllFiles.classList.remove('diff-single-view');
@@ -760,6 +826,23 @@ function renderAllDiffFiles(data) {
 
 async function openGitDiff({ repoRoot, abs, mode = 'worktree', commit }) {
   if (!repoRoot || !abs) return;
+  if (isImagePath(abs)) {
+    clearDiffAll();
+    state.diffAllContext = null;
+    state.diffContext = { repoRoot, abs, mode, commit: commit ?? '' };
+    state.lastDiffPayload = null;
+    switchViewMode('diff');
+    if (el.diffAllEmpty) el.diffAllEmpty.classList.add('hidden');
+    if (el.diffAllFiles) {
+      el.diffAllFiles.classList.remove('hidden');
+      el.diffAllFiles.classList.remove('diff-single-view');
+      el.diffAllFiles.replaceChildren(diffImageNotice());
+    }
+    updateDiffChrome({ added: 0, removed: 0 }, abs, mode);
+    setFileState(`对比 · ${basename(abs)}`);
+    setStatus('图片文件不支持文本对比');
+    return;
+  }
   clearDiffAll();
   state.diffAllContext = null;
   if (el.diffAllFiles) el.diffAllFiles.classList.add('hidden');
@@ -1202,6 +1285,7 @@ function appendScmChangeRow(wrap, git, ch) {
 function markDirty() {
   if (!state.openAbs) return;
   if (state.loadingDoc) return;
+  if (state.docKind === 'image') return;
   if (!state.dirty) {
     state.dirty = true;
     state.conflicted = false;
@@ -1209,6 +1293,7 @@ function markDirty() {
     setFileState(`${basename(state.openAbs)} · 未保存`, 'dirty');
     setStatus('有未保存的更改 · Ctrl+S 保存');
   }
+  scheduleMarkdownPreview();
 }
 
 /* ------------------------------------------------------------------ MCP */
@@ -1381,11 +1466,25 @@ function closeEditorPane() {
   state.dirty = false;
   state.conflicted = false;
   state.saving = false;
+  state.docKind = 'text';
+  state.fileView = 'source';
+  state.imageMeta = null;
+  state.imageBytes = 0;
+  state.imageError = '';
+  state.mdRenderToken += 1;
+  if (state.mdTimer) {
+    clearTimeout(state.mdTimer);
+    state.mdTimer = null;
+  }
   el.save.disabled = true;
   setEditorValue('', { silent: true });
   el.code.classList.add('hidden');
+  el.preview.classList.add('hidden');
+  el.previewMarkdown.replaceChildren();
+  el.previewImageEl.removeAttribute('src');
   el.empty.classList.remove('hidden');
   setFileState('未选择文件');
+  updateViewToggle();
   if (state.viewMode !== 'history') {
     switchViewMode('editor');
   }
@@ -1460,13 +1559,17 @@ function renderChildren(dirAbs, depth, git, parent) {
       onClick: item.type === 'directory'
         ? () => toggleFolder(item.abs)
         : item.readable === false
-          ? () => toast(`该文件是二进制或超过 ${MAX_OPEN_MB} MB，无法在编辑器中打开。`)
+          ? () => toast(item.kind === 'image'
+            ? `图片超过 ${MAX_IMAGE_MB} MB，暂不支持预览。`
+            : `该文件是二进制或超过 ${MAX_OPEN_MB} MB，无法在编辑器中打开。`)
           : () => openFile(item.abs),
     });
     parent.append(row);
     if (item.type === 'file' && item.readable === false) {
       row.classList.add('unreadable');
-      row.title = `${item.abs}\n二进制或超过 ${MAX_OPEN_MB} MB，无法在编辑器中打开`;
+      row.title = item.kind === 'image'
+        ? `${item.abs}\n图片超过 ${MAX_IMAGE_MB} MB，暂不支持预览`
+        : `${item.abs}\n二进制或超过 ${MAX_OPEN_MB} MB，无法在编辑器中打开`;
     }
     if (item.type === 'directory' && isExpanded) {
       renderChildren(item.abs, depth + 1, git, parent);
@@ -1804,6 +1907,7 @@ async function loadAll(quiet = false) {
     state.dirLoading = new Set();
     state.quickOpenAll = [];
     state.quickOpenReady = false;
+    state.imageCache.clear();
     for (const g of state.groups) {
       for (const f of g.folders) {
         state.dirCache.set(dirKey(f.folder), {
@@ -1852,6 +1956,264 @@ function applyDocToEditor(abs, content) {
   }
 }
 
+/* ------------------------------------------------------ preview (image/md) */
+
+function imageDataUrl(asset) {
+  return `data:${asset.mime};base64,${asset.base64}`;
+}
+
+/** 读取图片并缓存 data URL；图片预览与 README 相对图片共用同一份缓存。 */
+async function loadImageAsset(abs) {
+  const key = pathKey(abs);
+  const cached = state.imageCache.get(key);
+  if (cached) return cached;
+  const asset = await callTool('read_image', { abs });
+  if (!asset?.base64 || !asset?.mime) throw new Error('图片内容为空');
+  const dataUrl = imageDataUrl(asset);
+  state.imageCache.set(key, dataUrl);
+  return dataUrl;
+}
+
+/** 外部图片由本地 MCP 服务代取：面板本身没有网络权限。 */
+async function loadRemoteImage(url) {
+  const key = `remote:${url}`;
+  const cached = state.imageCache.get(key);
+  if (cached) return cached;
+  const asset = await callTool('read_remote_image', { url });
+  if (!asset?.base64 || !asset?.mime) throw new Error('图片内容为空');
+  const dataUrl = imageDataUrl(asset);
+  state.imageCache.set(key, dataUrl);
+  return dataUrl;
+}
+
+/** 相对链接与相对图片的解析基准：项目文件夹根，找不到时退回文件所在目录。 */
+function rootFolderFor(abs) {
+  return findRootFolderFor(abs) || parentOf(abs);
+}
+
+function svgDataUrl(source) {
+  const bytes = new TextEncoder().encode(String(source ?? ''));
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return `data:image/svg+xml;base64,${btoa(binary)}`;
+}
+
+function hidePreviewLayers() {
+  el.previewImage.classList.add('hidden');
+  el.previewMarkdown.classList.add('hidden');
+  el.previewNotice.classList.add('hidden');
+}
+
+function showPreviewNotice(text) {
+  hidePreviewLayers();
+  el.previewImageEl.removeAttribute('src');
+  el.previewNoticeText.textContent = text;
+  el.previewNotice.classList.remove('hidden');
+  el.preview.classList.remove('hidden');
+}
+
+function showImagePreview(dataUrl) {
+  hidePreviewLayers();
+  el.previewImageEl.alt = state.openAbs ? basename(state.openAbs) : '';
+  el.previewImageEl.src = dataUrl;
+  el.previewImage.classList.remove('hidden');
+  el.preview.classList.remove('hidden');
+}
+
+function renderMarkdownPreview() {
+  const abs = state.openAbs;
+  if (!isMarkdownPath(abs)) return;
+  const token = ++state.mdRenderToken;
+  const root = renderMarkdown(editorValue(), {
+    baseDir: parentOf(abs),
+    rootDir: rootFolderFor(abs),
+    resolveImage: async (target) => ({ dataUrl: await loadImageAsset(target) }),
+    resolveRemote: async (url) => ({ dataUrl: await loadRemoteImage(url) }),
+    onLink: (href) => {
+      void handlePreviewLink(href);
+    },
+  });
+  if (token !== state.mdRenderToken) return;
+  el.previewMarkdown.replaceChildren(root);
+}
+
+function showPreviewView() {
+  const abs = state.openAbs;
+  if (!abs) return;
+  if (state.docKind === 'image') {
+    if (state.imageError) {
+      showPreviewNotice(state.imageError);
+      return;
+    }
+    const cached = state.imageCache.get(pathKey(abs));
+    if (cached) {
+      showImagePreview(cached);
+      return;
+    }
+    showPreviewNotice('图片正在加载…');
+    loadImageAsset(abs)
+      .then((dataUrl) => {
+        if (pathEquals(state.openAbs, abs) && state.docKind === 'image') showImagePreview(dataUrl);
+      })
+      .catch((error) => {
+        if (!pathEquals(state.openAbs, abs) || state.docKind !== 'image') return;
+        state.imageError = error?.message || '图片无法显示';
+        showPreviewNotice(state.imageError);
+      });
+    return;
+  }
+  if (isSvgPath(abs)) {
+    showImagePreview(svgDataUrl(editorValue()));
+    return;
+  }
+  if (isMarkdownPath(abs)) {
+    hidePreviewLayers();
+    el.previewMarkdown.classList.remove('hidden');
+    el.preview.classList.remove('hidden');
+    renderMarkdownPreview();
+  }
+}
+
+function applyFileView() {
+  const abs = state.openAbs;
+  if (!abs) {
+    updateViewToggle();
+    return;
+  }
+  el.empty.classList.add('hidden');
+  const wantPreview = state.docKind === 'image'
+    || (canPreviewInPlace(abs) && state.fileView === 'preview');
+  el.code.classList.toggle('hidden', wantPreview);
+  el.preview.classList.toggle('hidden', !wantPreview);
+  updateViewToggle();
+  if (wantPreview) {
+    showPreviewView();
+    return;
+  }
+  el.previewImageEl.removeAttribute('src');
+  state.mdRenderToken += 1;
+}
+
+function updateViewToggle() {
+  if (!el.viewToggle) return;
+  const available = canPreviewInPlace(state.openAbs);
+  el.viewToggle.classList.toggle('hidden', !available);
+  if (!available) return;
+  const preview = state.fileView === 'preview';
+  el.viewSourceBtn.classList.toggle('active', !preview);
+  el.viewPreviewBtn.classList.toggle('active', preview);
+  el.viewSourceBtn.setAttribute('aria-pressed', String(!preview));
+  el.viewPreviewBtn.setAttribute('aria-pressed', String(preview));
+}
+
+function refreshFileStateLabel() {
+  const abs = state.openAbs;
+  if (!abs || state.docKind === 'image') return;
+  const flags = [];
+  if (state.dirty) flags.push('未保存');
+  else if (state.fileView === 'preview') flags.push('预览');
+  const label = flags.length ? `${basename(abs)} · ${flags.join(' · ')}` : basename(abs);
+  setFileState(label, state.dirty ? 'dirty' : 'saved');
+}
+
+function setFileView(mode) {
+  const abs = state.openAbs;
+  if (!canPreviewInPlace(abs) || mode === state.fileView) return;
+  state.fileView = mode;
+  applyFileView();
+  refreshFileStateLabel();
+  if (mode === 'source') codeEditor?.focus();
+}
+
+function scheduleMarkdownPreview() {
+  if (state.fileView !== 'preview' || !isMarkdownPath(state.openAbs)) return;
+  if (state.mdTimer) clearTimeout(state.mdTimer);
+  state.mdTimer = setTimeout(() => {
+    state.mdTimer = null;
+    if (state.fileView === 'preview' && isMarkdownPath(state.openAbs)) renderMarkdownPreview();
+  }, 250);
+}
+
+function noteImageDimensions() {
+  if (state.docKind !== 'image' || !state.openAbs) return;
+  const width = el.previewImageEl.naturalWidth;
+  const height = el.previewImageEl.naturalHeight;
+  if (!width || !height) return;
+  state.imageMeta = { width, height };
+  const size = state.imageBytes ? ` · ${formatSize(state.imageBytes)}` : '';
+  setFileState(`${basename(state.openAbs)} · 只读 · ${width}×${height}${size}`, 'saved');
+  setStatus(`${state.openAbs} · 只读 · ${width}×${height}${size}`);
+}
+
+async function handlePreviewLink(href) {
+  const target = String(href || '').trim();
+  if (!target) return;
+  if (/^(?:https?:)?\/\//i.test(target)) {
+    try {
+      await app.openLink({ url: target });
+    } catch {
+      /* 宿主拒绝打开外链时保持预览不动 */
+    }
+    return;
+  }
+  if (target.startsWith('#')) return;
+  if (!isMarkdownLink(target)) return;
+  const abs = resolveRelative(parentOf(state.openAbs), rootFolderFor(state.openAbs), target);
+  if (!abs || pathEquals(abs, state.openAbs)) return;
+  await openFile(abs);
+}
+
+async function openImageFile(abs) {
+  try {
+    const asset = await callTool('read_image', { abs });
+    if (!asset?.base64 || !asset?.mime) throw new Error('未收到图片内容');
+    const dataUrl = imageDataUrl(asset);
+    state.imageCache.set(pathKey(asset.abs), dataUrl);
+    state.openAbs = asset.abs;
+    state.docKind = 'image';
+    state.fileView = 'preview';
+    state.version = '';
+    state.dirty = false;
+    state.conflicted = false;
+    state.saving = false;
+    state.imageMeta = null;
+    state.imageBytes = asset.bytes ?? 0;
+    state.imageError = '';
+    state.mdRenderToken += 1;
+    setEditorValue('', { silent: true });
+    el.save.disabled = true;
+    el.previewImage.classList.remove('actual');
+    switchViewMode('editor');
+    applyFileView();
+    // 尺寸在图片解码完成后补上，先给出文件大小。
+    setFileState(`${basename(asset.abs)} · 只读`, 'saved');
+    setStatus(`${asset.abs} · 只读 · ${formatSize(state.imageBytes)}`);
+    renderTree();
+  } catch (error) {
+    // 仍然把这个文件标为已打开，并在预览区说明原因，便于对照文件树。
+    state.openAbs = abs;
+    state.docKind = 'image';
+    state.fileView = 'preview';
+    state.version = '';
+    state.dirty = false;
+    state.conflicted = false;
+    state.imageMeta = null;
+    state.imageBytes = 0;
+    state.imageError = error?.message || '图片无法显示';
+    state.mdRenderToken += 1;
+    setEditorValue('', { silent: true });
+    el.save.disabled = true;
+    switchViewMode('editor');
+    applyFileView();
+    setFileState(`${basename(abs)} · 无法预览`, 'error');
+    setStatus(state.imageError);
+    renderTree();
+  }
+}
+
 async function openFile(abs) {
   if (abs === state.openAbs) return;
 
@@ -1865,6 +2227,17 @@ async function openFile(abs) {
     el.save.disabled = true;
   }
 
+  if (isImagePath(abs)) {
+    setStatus('正在打开图片…');
+    try {
+      await expandPathTo(abs);
+    } catch {
+      /* 展开失败不影响直接预览 */
+    }
+    await openImageFile(abs);
+    return;
+  }
+
   setStatus('正在打开文件…');
   try {
     await expandPathTo(abs);
@@ -1873,21 +2246,26 @@ async function openFile(abs) {
       throw new Error('未收到文件内容');
     }
     state.openAbs = doc.abs;
+    state.docKind = 'text';
     state.version = doc.version;
     state.dirty = false;
     state.conflicted = false;
+    state.imageMeta = null;
+    state.imageBytes = 0;
+    state.imageError = '';
+    state.fileView = defaultsToPreview(doc.abs) ? 'preview' : 'source';
+    state.mdRenderToken += 1;
     applyDocToEditor(doc.abs, doc.content);
     if (doc.bytes > LARGE_FILE_MB * 1_000_000) {
       toast(`文件较大（${formatSize(doc.bytes)}），编辑器可能会变慢。`);
     }
     switchViewMode('editor');
-    el.code.classList.remove('hidden');
-    el.empty.classList.add('hidden');
+    applyFileView();
     el.save.disabled = true;
-    setFileState(basename(doc.abs), 'saved');
+    refreshFileStateLabel();
     setStatus(`${doc.abs} · ${formatSize(doc.bytes)} · UTF-8`);
     renderTree();
-    codeEditor.focus();
+    if (state.fileView === 'source') codeEditor.focus();
   } catch (error) {
     setStatus('打开文件失败');
     toast(error.message || '无法打开此文件');
@@ -1915,6 +2293,7 @@ function quickOpenIndex(indexFolders) {
         const rel = abs.length > root.length + 1 ? abs.slice(root.length + 1) : basename(abs);
         out.push({
           abs: file.abs,
+          kind: file.kind || '',
           label: basename(abs),
           rel: rel.replace(/\\/g, '/'),
           projectId: group.id,
@@ -2151,6 +2530,7 @@ async function acceptQuickOpen(index) {
 
 async function saveCurrentFile() {
   if (!state.openAbs || !state.dirty) return;
+  if (state.docKind === 'image') return;
   if (state.conflicted) {
     toast('文件已被外部修改，请先刷新再保存。');
     return;
@@ -2170,7 +2550,9 @@ async function saveCurrentFile() {
     state.version = doc.version;
     state.dirty = false;
     state.conflicted = false;
-    setFileState(basename(doc.abs), 'saved');
+    // 该文件可能被 README 当作图片引用，保存后丢弃旧缓存。
+    state.imageCache.delete(pathKey(doc.abs));
+    refreshFileStateLabel();
     setStatus(`${doc.abs} · ${formatSize(doc.bytes)} · 已保存`);
     await refreshGitForOpenFile();
   } catch (error) {
@@ -2608,6 +2990,14 @@ async function boot() {
   }
   await preloadEditorFont();
   initEditor();
+  el.viewSourceBtn?.addEventListener('click', () => setFileView('source'));
+  el.viewPreviewBtn?.addEventListener('click', () => setFileView('preview'));
+  el.previewImage?.addEventListener('click', () => {
+    if (state.docKind !== 'image' || !state.openAbs) return;
+    el.previewImage.classList.toggle('actual');
+  });
+  el.previewImageEl?.addEventListener('load', noteImageDimensions);
+  updateViewToggle();
   syncDiffViewButtons();
   updatePaneTabs();
   updateSurfaceChrome();

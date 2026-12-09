@@ -59,14 +59,15 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            Built from `${{ env.TAG }}` by GitHub Actions. Files, Git and a terminal for every Antigravity project — in the side panel.
+            Built from `${{ env.TAG }}` by GitHub Actions. Files, Git, previews and a terminal for every Antigravity project — in the side panel.
 
             **What's inside**
             - Multi-project file tree with Monaco editor, hash-checked save (`Ctrl+S`) and `Ctrl+P` quick open
+            - Image, SVG and README previews: PNG/JPG/GIF/WebP/BMP up to 10 MB, rendered Markdown with relative images inlined and remote images fetched by the local server, one-click switch back to source
             - Per-folder Git: status, stage/unstage, commit, pull/push, revert, diff, log, show, branches, checkout
             - Integrated PowerShell 7 terminal with multiple tabs
             - Appearance settings: UI/code fonts, sizes, density, light/dark theme
-            - MCP tools (`open_editor`, `read_file`, `save_file`, `git_*`, `terminal_*`) so the agent works in the same sandbox
+            - MCP tools (`open_editor`, `read_file`, `read_image`, `read_remote_image`, `save_file`, `git_*`, `terminal_*`) so the agent works in the same sandbox
 
             **Downloads**
             - `antigravity-sidebench-*-source.zip` — complete source for this tag

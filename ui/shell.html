@@ -764,6 +764,120 @@
   .editor-mount .monaco-editor .overflow-guard { height: 100% !important; }
   .suggest-widget { z-index: 5000 !important; }
 
+  /* ------------------------------------------------------------- preview */
+  #preview { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .view-toggle { flex: none; }
+  .view-toggle button { height: 20px; padding: 0 var(--space-xs); gap: var(--space-3xs); font-size: var(--fs-sm); }
+  .view-toggle .ic { width: 12px; height: 12px; }
+  .view-toggle .seg-label { font-size: var(--fs-sm); }
+
+  .preview-image {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: auto;
+    padding: var(--space-xs);
+    cursor: zoom-in;
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(45deg, rgba(127, 127, 127, .13) 25%, transparent 25%, transparent 75%, rgba(127, 127, 127, .13) 75%),
+      linear-gradient(45deg, rgba(127, 127, 127, .13) 25%, transparent 25%, transparent 75%, rgba(127, 127, 127, .13) 75%);
+    background-position: 0 0, 6px 6px;
+    background-size: 12px 12px;
+  }
+  .preview-image.actual { cursor: zoom-out; align-items: flex-start; justify-content: flex-start; }
+  .preview-image-el { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+  .preview-image.actual .preview-image-el { max-width: none; max-height: none; }
+
+  .preview-notice {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2xs);
+    padding: var(--space-lg);
+    text-align: center;
+    color: var(--fg-soft);
+  }
+  .preview-notice-glyph { opacity: .45; }
+  .preview-notice-glyph .ic { width: 26px; height: 26px; }
+  .preview-notice-text { max-width: 300px; font-size: var(--fs-sm); line-height: 1.6; }
+
+  .preview-markdown { flex: 1; min-height: 0; overflow: auto; padding: var(--space-sm) var(--space-md) var(--space-lg); }
+
+  .md-body { font-size: var(--fs-md); line-height: 1.7; color: var(--fg); overflow-wrap: anywhere; }
+  .md-body > :first-child { margin-top: 0; }
+  .md-body > :last-child { margin-bottom: 0; }
+  .md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 {
+    margin: 1.1em 0 .5em;
+    line-height: 1.3;
+    font-weight: var(--fw-semibold);
+  }
+  .md-body h1 { font-size: 1.45em; padding-bottom: .25em; border-bottom: var(--rule-hair) solid var(--line-soft); }
+  .md-body h2 { font-size: 1.24em; padding-bottom: .2em; border-bottom: var(--rule-hair) solid var(--line-soft); }
+  .md-body h3 { font-size: 1.1em; }
+  .md-body h4, .md-body h5, .md-body h6 { font-size: 1em; color: var(--fg-soft); }
+  .md-body p, .md-body ul, .md-body ol, .md-body blockquote, .md-body table, .md-body pre { margin: 0 0 .85em; }
+  .md-body ul, .md-body ol { padding-left: 1.5em; }
+  .md-body li + li { margin-top: .2em; }
+  .md-body li > ul, .md-body li > ol { margin: .2em 0 0; }
+  .md-body a { color: var(--ring); text-decoration: none; }
+  .md-body a:hover { text-decoration: underline; }
+  .md-body strong { font-weight: var(--fw-semibold); }
+  .md-body code {
+    padding: .12em .35em;
+    border-radius: var(--radius-xs);
+    background: var(--bg-active);
+    font-family: var(--mono);
+    font-size: .94em;
+  }
+  .md-body pre {
+    padding: var(--space-xs) var(--space-sm);
+    border: var(--rule-hair) solid var(--line-soft);
+    border-radius: var(--radius-sm);
+    background: var(--bg-sunken);
+    overflow: auto;
+  }
+  .md-body pre code {
+    padding: 0;
+    background: transparent;
+    font-size: var(--fs-sm);
+    line-height: 1.6;
+    white-space: pre;
+  }
+  .md-body blockquote {
+    padding: .1em 0 .1em var(--space-sm);
+    border-left: 3px solid var(--line);
+    color: var(--fg-soft);
+  }
+  .md-body hr { margin: 1.2em 0; border: 0; border-top: var(--rule-hair) solid var(--line-soft); }
+  .md-body table {
+    display: block;
+    max-width: 100%;
+    overflow: auto;
+    border-collapse: collapse;
+    font-size: var(--fs-sm);
+  }
+  .md-body th, .md-body td { padding: 4px 8px; border: var(--rule-hair) solid var(--line-soft); text-align: left; }
+  .md-body th { background: var(--bg-sunken); font-weight: var(--fw-semibold); }
+  .md-body img { max-width: 100%; height: auto; border-radius: var(--radius-xs); }
+  .md-body img.md-image-pending { visibility: hidden; }
+  .md-body ul.contains-task-list { padding-left: 1.2em; }
+  .md-body li.task-list-item { list-style: none; }
+  .md-body input[type="checkbox"] { margin-right: .4em; vertical-align: middle; }
+  .md-image-note {
+    display: inline-block;
+    padding: 2px 6px;
+    border: 1px dashed var(--line-soft);
+    border-radius: var(--radius-xs);
+    background: var(--bg-sunken);
+    color: var(--fg-mute);
+    font-size: var(--fs-sm);
+  }
+
   #empty {
     flex: 1;
     display: flex;
@@ -2020,6 +2134,14 @@
           <span id="fileState" class="file-state">未选择文件</span>
           <div id="historyRepos" class="history-repos hidden"></div>
         </div>
+        <div id="viewToggle" class="diff-seg view-toggle hidden" role="group" aria-label="查看方式">
+          <button type="button" id="viewSourceBtn" title="源码" aria-pressed="false">
+            <span class="ic-slot" data-icon="code"></span><span class="seg-label">源码</span>
+          </button>
+          <button type="button" id="viewPreviewBtn" title="预览" aria-pressed="false">
+            <span class="ic-slot" data-icon="eye"></span><span class="seg-label">预览</span>
+          </button>
+        </div>
       </div>
 
       <div id="paneEditor" class="pane-view">
@@ -2036,6 +2158,16 @@
         </div>
         <div id="code" class="code hidden">
           <div id="editorMount" class="editor-mount" aria-label="文件内容"></div>
+        </div>
+        <div id="preview" class="preview hidden" aria-label="文件预览">
+          <div id="previewImage" class="preview-image hidden">
+            <img id="previewImageEl" class="preview-image-el" alt="" />
+          </div>
+          <div id="previewMarkdown" class="preview-markdown hidden"></div>
+          <div id="previewNotice" class="preview-notice hidden">
+            <div class="preview-notice-glyph"><span class="ic-slot" data-icon="image"></span></div>
+            <span id="previewNoticeText" class="preview-notice-text"></span>
+          </div>
         </div>
       </div>
 

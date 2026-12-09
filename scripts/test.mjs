@@ -44,6 +44,13 @@ await writeFile(path.join(projectA, 'src', 'app.vue'), '<template><div/></templa
 await writeFile(path.join(projectA, 'src', 'util.js'), 'export default 42\n', 'utf8');
 await writeFile(path.join(projectA, 'binary.bin'), Buffer.from([0, 1, 2]));
 await writeFile(path.join(projectA, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+await mkdir(path.join(projectA, 'assets'), { recursive: true });
+await writeFile(
+  path.join(projectA, 'assets', 'icon.svg'),
+  '<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8"/></svg>\n',
+  'utf8',
+);
+await writeFile(path.join(projectA, 'huge.png'), Buffer.alloc(11_000_000, 1));
 await writeFile(path.join(projectA, 'big.txt'), 'x'.repeat(3_000_000), 'utf8');
 await writeFile(path.join(projectA, 'huge.txt'), 'x'.repeat(8_500_000), 'utf8');
 await mkdir(path.join(projectA, 'node_modules', 'x'), { recursive: true });
@@ -104,7 +111,7 @@ try {
   console.log('\nMCP interface');
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name);
-  for (const expected of ['open_editor', 'load_all', 'list_dir', 'index_files', 'read_file', 'save_file', 'create_file',
+  for (const expected of ['open_editor', 'load_all', 'list_dir', 'index_files', 'read_file', 'read_image', 'read_remote_image', 'save_file', 'create_file',
     'terminal_list', 'terminal_folders', 'terminal_create', 'terminal_read', 'terminal_write', 'terminal_resize', 'terminal_close', 'terminal_font',
     'git_status', 'git_stage', 'git_unstage', 'git_commit', 'git_pull', 'git_push', 'git_revert',
     'git_diff', 'git_diff_all', 'git_log', 'git_show', 'git_branches', 'git_checkout',
@@ -177,8 +184,11 @@ try {
   const bigPath = path.join(projectA, 'big.txt');
   const hugePath = path.join(projectA, 'huge.txt');
   check('tree lists binary files', byAbs.get(pngPath)?.type === 'file');
-  check('binary file is not readable', byAbs.get(pngPath)?.readable === false);
+  check('image file is previewable', byAbs.get(pngPath)?.readable === true);
+  check('image file is marked as image', byAbs.get(pngPath)?.kind === 'image');
   check('tree lists binary.bin', byAbs.get(path.join(projectA, 'binary.bin'))?.readable === false);
+  check('unknown binary has no kind', byAbs.get(path.join(projectA, 'binary.bin'))?.kind === undefined);
+  check('oversized image is not previewable', byAbs.get(path.join(projectA, 'huge.png'))?.readable === false);
   check('tree lists oversized files', byAbs.get(hugePath)?.type === 'file');
   check('oversized file is not readable', byAbs.get(hugePath)?.readable === false);
   check('multi-megabyte file is readable', byAbs.get(bigPath)?.readable === true);
@@ -193,12 +203,17 @@ try {
 
   // Ctrl+P index covers files the loaded tree has not walked into.
   const index = (await client.callTool({ name: 'index_files', arguments: {} })).structuredContent;
-  const indexed = (index.folders ?? []).flatMap((f) => f.files ?? []).map((f) => f.abs);
+  const indexedFiles = (index.folders ?? []).flatMap((f) => f.files ?? []);
+  const indexed = indexedFiles.map((f) => f.abs);
+  const svgAssetPath = path.join(projectA, 'assets', 'icon.svg');
   check('index_files includes index.ts', indexed.includes(tsPath));
   check('index_files includes node_modules file', indexed.includes(path.join(nodeModulesDir, 'x', 'y.js')));
   check('index_files excludes binary', !indexed.some((abs) => abs.endsWith('.bin')));
   check('index_files excludes oversized file', !indexed.includes(hugePath));
   check('index_files includes multi-megabyte file', indexed.includes(bigPath));
+  check('index_files includes images', indexed.includes(pngPath));
+  check('index_files marks image kind', indexedFiles.find((f) => f.abs === pngPath)?.kind === 'image');
+  check('index_files includes svg assets', indexed.includes(svgAssetPath));
 
   console.log('\nRead / save via absolute path');
   const readResult = (await client.callTool({ name: 'read_file', arguments: { abs: readmePath } })).structuredContent;
@@ -215,6 +230,36 @@ try {
   check('reads a file above 1 MB', bigRead.content.length === 3_000_000);
   const hugeRead = await client.callTool({ name: 'read_file', arguments: { abs: hugePath } });
   check('refuses a file above 8 MB', hugeRead.isError === true);
+
+  console.log('\nImage preview');
+  const imageRead = (await client.callTool({ name: 'read_image', arguments: { abs: pngPath } })).structuredContent;
+  check('read_image returns png mime', imageRead.mime === 'image/png', imageRead.mime);
+  check('read_image reports byte size', imageRead.bytes === 6, String(imageRead.bytes));
+  check('read_image base64 round-trips', Buffer.from(imageRead.base64, 'base64').equals(await readFile(pngPath)));
+
+  const svgRead = (await client.callTool({ name: 'read_image', arguments: { abs: svgAssetPath } })).structuredContent;
+  check('read_image serves svg for README assets', svgRead.mime === 'image/svg+xml', svgRead.mime);
+
+  const textAsImage = await client.callTool({ name: 'read_image', arguments: { abs: readmePath } });
+  check('read_image refuses non-images', textAsImage.isError === true);
+
+  const hugeImage = await client.callTool({ name: 'read_image', arguments: { abs: path.join(projectA, 'huge.png') } });
+  check('read_image refuses oversized images', hugeImage.isError === true);
+
+  const imageAsText = await client.callTool({ name: 'read_file', arguments: { abs: pngPath } });
+  check('read_file still refuses images', imageAsText.isError === true);
+
+  console.log('\nRemote images');
+  for (const [label, url] of [
+    ['non-http url', 'file:///etc/passwd'],
+    ['loopback ip', 'http://127.0.0.1:1/logo.png'],
+    ['localhost', 'http://localhost/logo.png'],
+    ['private ip', 'http://192.168.1.10/logo.png'],
+    ['malformed url', 'not a url'],
+  ]) {
+    const result = await client.callTool({ name: 'read_remote_image', arguments: { url } });
+    check(`read_remote_image rejects ${label}`, result.isError === true);
+  }
 
   const saveResult = (await client.callTool({ name: 'save_file', arguments: {
     abs: readmePath,
@@ -247,6 +292,11 @@ try {
 
   const outsideRead = await client.callTool({ name: 'read_file', arguments: { abs: outside } });
   check('blocks file outside any project', outsideRead.isError === true, outsideRead.content?.[0]?.text);
+
+  const outsideImage = path.join(fakeHome, 'outside.png');
+  await writeFile(outsideImage, Buffer.from([1, 2, 3]));
+  const outsideImageRead = await client.callTool({ name: 'read_image', arguments: { abs: outsideImage } });
+  check('read_image blocks files outside any project', outsideImageRead.isError === true);
 
   for (const bad of ['../escape.txt', 'relative.txt', 'C:/Windows/win.ini']) {
     const badResult = await client.callTool({ name: 'read_file', arguments: { abs: bad } });

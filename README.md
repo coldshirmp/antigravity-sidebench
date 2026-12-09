@@ -19,16 +19,19 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
   这类大目录在打开前不占开销。
 - **Monaco 编辑器**：js/ts/vue/json/html/css/md 以及 py/java/cpp/php/rs/sql 等常见文本格式的语法高亮；
   支持关键字补全、查找替换、小地图与字体连字。
+- **图片、SVG 与 README 预览**：png/jpg/gif/webp/bmp/ico/avif 图片在面板内直接查看（透明棋盘格、
+  点击切换适应窗口与 1:1）；`.svg` 与 README 默认渲染，可一键切回源码；其他 Markdown 默认源码；
+  README 里的相对与外部图片都会就地显示。
 - **安全的手动保存**：`Ctrl+S` 经由本地 MCP 服务写入，写前校验内容哈希，外部改动不会被静默覆盖。
 - **Diff 与历史**：工作区改动用 diff2html 渲染，可查看单文件历史与提交内容。
 - **按文件夹独立 Git**：每个是仓库的项目文件夹单独识别，支持状态、暂存/取消暂存、提交、拉取/推送、
   单文件撤销、diff、log、show、分支与切换。
 - **内嵌终端**：真实的 PTY，运行 PowerShell 7（`pwsh`），可开多个标签，主题与字体独立配置，
   与 Agent 会话无关。
-- **快速打开**：`Ctrl+P` 跳转到当前项目的任意文件。
+- **快速打开**：`Ctrl+P` 跳转到当前项目的任意文件（含可预览图片）。
 - **外观设置**：界面/代码字体、字号、密度、明暗主题（默认跟随 Antigravity）、编辑器与终端选项，
   每一项都能单独恢复默认。
-- **对 Agent 友好**：`open_editor`、`load_all`、`read_file`、`save_file`、`create_file`、
+- **对 Agent 友好**：`open_editor`、`load_all`、`read_file`、`read_image`、`save_file`、`create_file`、
   `terminal_*`、`git_*`、`settings_*` 等工具，让 Agent 在对话里完成同样的操作。
 
 ## 环境要求
@@ -66,6 +69,7 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 | 打开文件 | 点击文件树，或 `Ctrl+P` |
 | 保存 | `Ctrl+S` 或顶栏 **保存** |
 | 新建文件 | 顶栏 **新建文件** |
+| 预览 | 编辑器上方右侧的「源码 / 预览」切换 |
 | Diff / 历史 | 编辑器上方标签 |
 | Git | 文件树中的 **源代码管理** 区域 |
 | 终端 | **终端** 标签，点 `+` 新开会话 |
@@ -86,8 +90,9 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 
 - 读写全部发生在 MCP 服务端，iframe 不直接访问文件系统。
 - 路径必须落在 Antigravity 已注册的项目文件夹内；`..` 穿越与项目目录之外的路径一律拒绝。
-- 文件树列出全部文件，二进制与超大文件也在内；编辑器可以打开 8 MB 以内的 UTF-8 文本，其余会提示无法打开。
+- 文件树列出全部文件，二进制与超大文件也在内；编辑器可以打开 8 MB 以内的 UTF-8 文本，图片可预览 10 MB 以内的常见格式，其余会提示无法打开。
 - 文件树展示完整目录，包括 `node_modules`、`.git`、`dist`、`build`、虚拟环境等；只跳过符号链接，避免树中的链接指向项目文件夹之外。
+- README 中的外部图片由本地 MCP 服务代取（仅 http/https、单体 5 MB 以内），并拒绝本地与私有网络地址；面板本身不直接联网。
 - 终端以你的用户身份和完整 shell 权限运行，在其中的操作等同于在本机任何终端里的操作。
 
 ## 字体

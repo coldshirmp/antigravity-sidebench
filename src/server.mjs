@@ -9,6 +9,8 @@
 
 import { readFile, writeFile, mkdir, readdir, stat, realpath, rename } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -55,7 +57,7 @@ const MAX_TREE_DEPTH = 32;
 const MAX_TREE_ENTRIES = 60_000;
 const MAX_DIR_ENTRIES = 5_000;
 const TEXT_EXTENSIONS = new Set([
-  '.txt', '.md', '.mdx',
+  '.txt', '.md', '.mdx', '.markdown',
   '.json', '.jsonc', '.json5', '.yaml', '.yml', '.toml', '.ini',
   '.env', '.example',
   '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.vue', '.svelte',
@@ -65,6 +67,38 @@ const TEXT_EXTENSIONS = new Set([
   '.sh', '.ps1', '.bat', '.sql', '.graphql', '.gql', '.proto',
   '.lock',
 ]);
+
+// Binary image formats the panel can preview (SVG stays text-editable and is
+// handled by the editor, so it is not part of this set).
+const IMAGE_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.avif',
+]);
+const MAX_IMAGE_BYTES = 10_000_000;
+const MAX_IMAGE_LABEL = `${MAX_IMAGE_BYTES / 1_000_000} MB`;
+// Used by `read_image`, which also serves SVG so README previews can inline
+// relative images instead of only raster formats.
+const IMAGE_MIME = new Map([
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'],
+  ['.webp', 'image/webp'],
+  ['.bmp', 'image/bmp'],
+  ['.ico', 'image/x-icon'],
+  ['.avif', 'image/avif'],
+  ['.svg', 'image/svg+xml'],
+]);
+
+// Remote images referenced by a README are fetched by the server (the panel
+// iframe cannot reach the network). Only public http(s) hosts are allowed and
+// the body is capped, so a document cannot turn the panel into an SSRF proxy.
+const MAX_REMOTE_IMAGE_BYTES = 5_000_000;
+const MAX_REMOTE_IMAGE_LABEL = '5 MB';
+const REMOTE_IMAGE_TIMEOUT_MS = 8_000;
+const REMOTE_IMAGE_MAX_REDIRECTS = 3;
+const REMOTE_IMAGE_CACHE_LIMIT = 200;
+/** url → { url, mime, bytes, base64 } */
+const remoteImageCache = new Map();
 
 /* ------------------------------------------------------------------ settings */
 
@@ -239,14 +273,15 @@ async function listChildren(dir) {
     // Every file is listed, binaries and oversized files included, so the tree
     // never looks like it lost something. `readable` only tells the panel
     // whether the editor can open it.
-    const text = isTextCandidate(entry.name);
+    const kind = fileKind(entry.name);
     let size;
     let readable = false;
-    if (text) {
+    if (kind) {
       try {
         const info = await stat(full);
         size = info.size;
-        readable = info.size <= MAX_TEXT_BYTES;
+        const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+        readable = info.size <= limit;
       } catch { /* unreadable, still list it */ }
     }
     items.push({
@@ -254,6 +289,7 @@ async function listChildren(dir) {
       type: 'file',
       ...(size === undefined ? {} : { size }),
       readable,
+      ...(kind ? { kind } : {}),
     });
   }
 
@@ -273,7 +309,7 @@ async function mapLimit(list, limit, worker) {
   await Promise.all(runners);
 }
 
-/** Every editable file under `root`, used to build the Ctrl+P index on demand. */
+/** Every openable file under `root`, used to build the Ctrl+P index on demand. */
 async function listFilesRecursive(root) {
   const paths = [];
   let truncated = false;
@@ -300,7 +336,7 @@ async function listFilesRecursive(root) {
         await visit(full, depth + 1);
         continue;
       }
-      if (entry.isFile() && isTextCandidate(entry.name)) paths.push(full);
+      if (entry.isFile() && fileKind(entry.name)) paths.push(full);
     }
   }
 
@@ -312,16 +348,138 @@ async function listFilesRecursive(root) {
   await mapLimit(paths, 64, async (full) => {
     try {
       const info = await stat(full);
-      if (info.size <= MAX_TEXT_BYTES) files.push({ abs: full, size: info.size });
+      const kind = fileKind(full);
+      const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+      if (info.size <= limit) files.push({ abs: full, size: info.size, kind });
     } catch { /* skip */ }
   });
   files.sort((a, b) => a.abs.localeCompare(b.abs));
   return { files, truncated };
 }
 
-function isTextCandidate(name) {
-  const lower = name.toLowerCase();
-  return TEXT_EXTENSIONS.has(path.extname(lower)) || path.extname(lower) === '';
+/** `text` (editor), `image` (preview) or empty for files the panel cannot open. */
+function fileKind(name) {
+  const ext = path.extname(String(name).toLowerCase());
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (TEXT_EXTENSIONS.has(ext) || ext === '') return 'text';
+  return '';
+}
+
+/* ------------------------------------------------------ remote images (SSRF) */
+
+function isPrivateAddress(address) {
+  const family = isIP(address);
+  if (family === 4) {
+    return /^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(address);
+  }
+  if (family === 6) {
+    const lower = String(address).toLowerCase();
+    if (lower === '::' || lower === '::1') return true;
+    if (/^f[cd][0-9a-f]{2}:/.test(lower)) return true;
+    if (/^fe[89ab][0-9a-f]:/.test(lower)) return true;
+    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return isPrivateAddress(mapped[1]);
+  }
+  return false;
+}
+
+/** Reject loopback/LAN hosts so a README cannot probe the local network. */
+async function assertPublicHost(hostname) {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '');
+  if (!host) throw new Error('图片地址无效。');
+  if (isIP(host)) {
+    if (isPrivateAddress(host)) throw new Error('该图片地址位于本地网络，已跳过加载。');
+    return;
+  }
+  let addresses;
+  try {
+    addresses = await lookup(host, { all: true });
+  } catch {
+    throw new Error('无法解析图片地址。');
+  }
+  if (!addresses.length) throw new Error('无法解析图片地址。');
+  for (const entry of addresses) {
+    if (isPrivateAddress(entry.address)) throw new Error('该图片地址位于本地网络，已跳过加载。');
+  }
+}
+
+/** Read a response body, aborting as soon as it exceeds `limit`. */
+async function readCappedBody(response, limit) {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) throw new Error(`外部图片超过 ${MAX_REMOTE_IMAGE_LABEL}。`);
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch { /* already closed */ }
+  }
+  return Buffer.concat(chunks);
+}
+
+async function fetchRemoteImage(rawUrl) {
+  const key = String(rawUrl || '');
+  const cached = remoteImageCache.get(key);
+  if (cached) return cached;
+
+  let start;
+  try {
+    start = new URL(key);
+  } catch {
+    throw new Error('图片地址无效。');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REMOTE_IMAGE_TIMEOUT_MS);
+  try {
+    let current = start;
+    for (let hop = 0; hop <= REMOTE_IMAGE_MAX_REDIRECTS; hop += 1) {
+      if (current.protocol !== 'http:' && current.protocol !== 'https:') {
+        throw new Error('只支持 http(s) 图片地址。');
+      }
+      await assertPublicHost(current.hostname);
+      const response = await fetch(current, {
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { accept: 'image/*', 'user-agent': 'antigravity-sidebench/0.0.5' },
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) throw new Error('图片地址重定向无效。');
+        current = new URL(location, current);
+        continue;
+      }
+      if (!response.ok) throw new Error(`图片获取失败（HTTP ${response.status}）。`);
+      const mime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!mime.startsWith('image/')) throw new Error('该地址不是图片。');
+      const declared = Number(response.headers.get('content-length') || 0);
+      if (declared > MAX_REMOTE_IMAGE_BYTES) throw new Error(`外部图片超过 ${MAX_REMOTE_IMAGE_LABEL}。`);
+      const bytes = await readCappedBody(response, MAX_REMOTE_IMAGE_BYTES);
+      const asset = {
+        url: current.href,
+        mime,
+        bytes: bytes.length,
+        base64: bytes.toString('base64'),
+      };
+      if (remoteImageCache.size >= REMOTE_IMAGE_CACHE_LIMIT) remoteImageCache.clear();
+      remoteImageCache.set(key, asset);
+      return asset;
+    }
+    throw new Error('图片地址重定向过多。');
+  } catch (error) {
+    if (error?.name === 'AbortError') throw new Error('图片加载超时。');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /* ------------------------------------------------------- path / sandbox util */
@@ -493,7 +651,7 @@ server.registerTool('load_all', {
 /** One directory level, fetched when the panel expands that folder. */
 server.registerTool('list_dir', {
   title: '读取目录',
-  description: '读取文件夹下的直接子文件夹与可编辑文本文件，用于按需展开文件树。',
+  description: '读取文件夹下的直接子文件夹、可编辑文本文件与可预览图片，用于按需展开文件树。',
   inputSchema: { abs: z.string().min(1).max(2000) },
   _meta: appOnly,
 }, async ({ abs }) => {
@@ -523,7 +681,7 @@ server.registerTool('list_dir', {
 /** Every editable file of every project folder, fetched for Ctrl+P on demand. */
 server.registerTool('index_files', {
   title: '建立文件索引',
-  description: '递归列出所有项目文件夹中的可编辑文本文件，供快速打开使用。',
+  description: '递归列出所有项目文件夹中的可编辑文本文件与可预览图片，供快速打开使用。',
   inputSchema: {},
   _meta: appOnly,
 }, async () => {
@@ -560,6 +718,64 @@ server.registerTool('read_file', {
     return {
       content: [{ type: 'text', text: `已打开 ${doc.abs}` }],
       structuredContent: doc,
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+// Reads an image (or an SVG referenced by a README) as base64 for in-panel preview.
+server.registerTool('read_image', {
+  title: '读取图片',
+  description: '读取项目文件夹内的图片，返回 base64 数据供面板预览。',
+  inputSchema: { abs: z.string().min(1).max(2000) },
+  _meta: appOnly,
+}, async ({ abs }) => {
+  try {
+    const projects = await loadProjects();
+    const allowedRoots = projects.flatMap((p) => p.folders);
+    const safe = await safeAbsPath(abs, allowedRoots, { mustExist: true });
+    const info = await stat(safe);
+    if (!info.isFile()) throw new Error('请选择一张图片，而不是文件夹。');
+    const mime = IMAGE_MIME.get(path.extname(safe).toLowerCase());
+    if (!mime) throw new Error('该文件不是可预览的图片格式。');
+    if (info.size > MAX_IMAGE_BYTES) {
+      throw new Error(`图片超过 ${MAX_IMAGE_LABEL}，暂不支持预览。`);
+    }
+    const bytes = await readFile(safe);
+    return {
+      content: [{ type: 'text', text: `已打开 ${safe}` }],
+      structuredContent: {
+        abs: safe,
+        mime,
+        bytes: info.size,
+        base64: bytes.toString('base64'),
+      },
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error?.message || String(error) }],
+    };
+  }
+});
+
+// Downloads a README image through the server: the sandboxed panel has no
+// network access, so the host process fetches public images instead.
+server.registerTool('read_remote_image', {
+  title: '读取外部图片',
+  description: '下载 README 引用的 http(s) 图片，返回 base64 数据供面板预览。',
+  inputSchema: { url: z.string().min(1).max(2000) },
+  _meta: appOnly,
+}, async ({ url }) => {
+  try {
+    const asset = await fetchRemoteImage(url);
+    return {
+      content: [{ type: 'text', text: `已读取 ${asset.url}` }],
+      structuredContent: asset,
     };
   } catch (error) {
     return {
