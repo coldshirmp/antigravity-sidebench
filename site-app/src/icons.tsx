@@ -86,6 +86,13 @@ export const IconArrowUpRight = (props: Props) => (
   </svg>
 )
 
+export const IconArrowRight = (props: Props) => (
+  <svg {...base} {...props}>
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
+  </svg>
+)
+
 export const IconChevronRight = (props: Props) => (
   <svg {...base} {...props}>
     <path d="m9 18 6-6-6-6" />

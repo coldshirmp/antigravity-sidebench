@@ -1,7 +1,7 @@
 export type Lang = 'en' | 'zh'
 
 export type Copy = {
-  nav: { features: string; install: string; keys: string; github: string }
+  nav: { features: string; install: string; keys: string; github: string; classic: string }
   hero: {
     eyebrow: string
     title: string
@@ -24,13 +24,13 @@ export type Copy = {
   }
   keys: { eyebrow: string; title: string; items: { keys: string[]; body: string }[] }
   limits: { eyebrow: string; title: string; items: string[] }
-  footer: { docs: string; license: string; fine: string }
+  footer: { docs: string; license: string; fine: string; classic: string }
   language: string
 }
 
 export const COPY: Record<Lang, Copy> = {
   en: {
-    nav: { features: 'Features', install: 'Install', keys: 'Keys', github: 'GitHub' },
+    nav: { features: 'Features', install: 'Install', keys: 'Keys', github: 'GitHub', classic: 'Classic version' },
     hero: {
       eyebrow: 'Antigravity plugin',
       title: 'Files, Git and a terminal, in the side panel.',
@@ -110,11 +110,12 @@ export const COPY: Record<Lang, Copy> = {
       docs: 'Documentation',
       license: 'License',
       fine: 'Independent project, not affiliated with or endorsed by Google. Antigravity is a Google product. Google Sans Flex and Google Sans Code are used under the SIL Open Font License 1.1.',
+      classic: 'Classic version',
     },
     language: '中文',
   },
   zh: {
-    nav: { features: '功能', install: '安装', keys: '快捷键', github: 'GitHub' },
+    nav: { features: '功能', install: '安装', keys: '快捷键', github: 'GitHub', classic: '经典版' },
     hero: {
       eyebrow: 'Antigravity 插件',
       title: '文件、Git 与终端，都在侧边栏里。',
@@ -194,6 +195,7 @@ export const COPY: Record<Lang, Copy> = {
       docs: '文档',
       license: '许可',
       fine: '独立项目，与 Google 无隶属关系，也未获得其背书。Antigravity 是 Google 的产品。Google Sans Flex 与 Google Sans Code 依 SIL Open Font License 1.1 使用。',
+      classic: '经典版',
     },
     language: 'EN',
   },

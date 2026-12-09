@@ -7,6 +7,7 @@ import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { COPY, INSTALL_COMMANDS, REPO, type Lang } from './copy'
 import {
   GitHubMark,
+  IconArrowRight,
   IconArrowUpRight,
   IconChevronRight,
   IconCopy,
@@ -25,6 +26,9 @@ type Pane = 'editor' | 'diff' | 'terminal'
 type Theme = 'light' | 'dark'
 
 const THEME_KEY = 'sidebench.theme'
+
+/** The sub-path build sits in `liquid-glass/`, so the classic site is one level up. */
+const CLASSIC_URL = import.meta.env.BASE_URL.replace(/liquid-glass\/$/, '')
 
 const FEATURE_ICONS = [
   IconFolderGit,
@@ -199,6 +203,13 @@ export default function App() {
                 {t.nav.keys}
               </a>
             </nav>
+
+            <GlassButton asChild size="sm" material="clear">
+              <a href={CLASSIC_URL}>
+                {t.nav.classic}
+                <IconArrowRight />
+              </a>
+            </GlassButton>
 
             <GlassButton asChild size="sm" material="clear">
               <a href={REPO} target="_blank" rel="noopener noreferrer">
@@ -531,6 +542,10 @@ export default function App() {
             >
               {t.footer.license}
               <IconArrowUpRight className="size-3.5" />
+            </a>
+            <a className="flex items-center gap-1.5 text-soft no-underline hover:text-ink" href={CLASSIC_URL}>
+              {t.footer.classic}
+              <IconArrowRight className="size-3.5" />
             </a>
           </p>
 
