@@ -10,7 +10,7 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 并在代码旁边保留一个 PowerShell 会话。同一套能力也以 MCP 工具暴露出来，Agent 和你使用同一个
 项目沙箱——你手动改的文件，Agent 也能读、能存。
 
-[English](README.en.md) · 简体中文 · [官网](https://coldshirmp.github.io/antigravity-sidebench/)
+[English](README.en.md) · 简体中文 · [官网](https://coldshirmp.github.io/antigravity-sidebench/) · [玻璃版官网](https://coldshirmp.github.io/antigravity-sidebench/liquid-glass/)
 
 ## 功能
 
@@ -114,6 +114,14 @@ npm run build   # 把 ui/ 与 src/ 打包成 dist/app.html、dist/server.mjs
 npm test        # 用临时 fixture home 跑端到端 MCP 测试
 ```
 
+玻璃版官网开发：
+
+```powershell
+npm ci --prefix site-app
+npm run dev --prefix site-app              # 本地预览，根路径
+npm run build --prefix site-app            # 构建到 site/liquid-glass/（CI 会自动执行）
+```
+
 目录结构：
 
 ```text
@@ -124,6 +132,8 @@ antigravity-sidebench/
 ├── src/                 # MCP 服务：文件、Git、终端、设置
 ├── ui/                  # 面板 UI：外壳、编辑器、终端、设置
 ├── site/                # 官网静态页面：site/index.html，无需构建
+├── site-app/            # 玻璃版官网源码：React 19 + Tailwind v4 + liquid-glass
+│                        # 构建到 site/liquid-glass/（生成，不提交）
 ├── dist/                # 构建产物（生成，不提交）
 ├── mcp_config.json
 ├── plugin.json

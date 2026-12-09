@@ -10,7 +10,7 @@ small workbench: browse every project Antigravity knows about, edit files with M
 Git per folder, and keep a PowerShell session next to your code. The same capabilities are exposed as MCP
 tools, so the agent works against the same project-scoped sandbox you do.
 
-English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/antigravity-sidebench/)
+English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/antigravity-sidebench/) · [Liquid Glass version](https://coldshirmp.github.io/antigravity-sidebench/liquid-glass/)
 
 ## Features
 
@@ -122,6 +122,14 @@ npm run build   # bundles ui/ + src/ into dist/app.html and dist/server.mjs
 npm test        # end-to-end MCP test against a temporary fixture home
 ```
 
+Working on the Liquid Glass site:
+
+```powershell
+npm ci --prefix site-app
+npm run dev --prefix site-app              # local preview at the root path
+npm run build --prefix site-app            # builds into site/liquid-glass/ (CI runs this)
+```
+
 Project layout:
 
 ```text
@@ -132,6 +140,8 @@ antigravity-sidebench/
 ├── src/                 # MCP server: files, Git, terminal, settings
 ├── ui/                  # panel UI: shell, editor, terminal, settings
 ├── site/                # landing page: site/index.html, no build step
+├── site-app/            # Liquid Glass version: React 19 + Tailwind v4 + liquid-glass
+│                        # builds into site/liquid-glass/ (generated, not committed)
 ├── dist/                # build output (generated)
 ├── mcp_config.json
 ├── plugin.json
