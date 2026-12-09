@@ -204,6 +204,89 @@ if (langToggle) {
 applyLang(document.documentElement.lang === 'zh' ? 'zh' : 'en');
 paintTheme(currentPref());
 
+/* ------------------------------------------------------------ scroll motion */
+
+/* Reveal elements are tagged by site.js so the page stays visible when
+   JavaScript is disabled. Reduced-motion users get an instant, static page. */
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+const header = document.querySelector('.site-header');
+const reducedMotion = () => motionQuery.matches;
+let revealObserver = null;
+
+function setupScrollMotion() {
+  if (revealObserver) {
+    revealObserver.disconnect();
+    revealObserver = null;
+  }
+  if (reducedMotion()) {
+    document.documentElement.classList.remove('motion-ok');
+    return;
+  }
+
+  document.documentElement.classList.add('motion-ok');
+
+  const groups = [
+    '.section .section-head',
+    '.feature-grid .feature',
+    '.steps > li',
+    '.keys .key-row',
+    '.limits li',
+    '.site-footer',
+  ];
+  const revealItems = [];
+
+  for (const selector of groups) {
+    const items = [...document.querySelectorAll(selector)];
+    items.forEach((item, index) => {
+      item.classList.add('reveal');
+      if (items.length > 1) {
+        item.style.setProperty('--reveal-delay', `${Math.min(index, 5) * 70}ms`);
+      }
+      revealItems.push(item);
+    });
+  }
+
+  revealItems.push(...document.querySelectorAll('.hero-copy, .panel-figure'));
+
+  if (!('IntersectionObserver' in window)) {
+    for (const item of revealItems) {
+      item.classList.add('is-visible', 'is-settled');
+    }
+    return;
+  }
+
+  revealObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const target = entry.target;
+      revealObserver.unobserve(target);
+      /* Let the hidden state paint once before starting the transition. */
+      requestAnimationFrame(() => {
+        target.classList.add('is-visible');
+        target.addEventListener('transitionend', () => {
+          target.classList.add('is-settled');
+        }, { once: true });
+      });
+    }
+  }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+
+  for (const item of revealItems) revealObserver.observe(item);
+}
+
+function setupHeaderScroll() {
+  if (!header) return;
+  const sync = () => header.classList.toggle('is-scrolled', window.scrollY > 4);
+  sync();
+  window.addEventListener('scroll', sync, { passive: true });
+}
+
+setupScrollMotion();
+setupHeaderScroll();
+
+if (motionQuery.addEventListener) {
+  motionQuery.addEventListener('change', () => setupScrollMotion());
+}
+
 /* ---------------------------------------------------------------- preview tabs */
 
 const tabs = [...document.querySelectorAll('.panel-tabs [role="tab"]')];

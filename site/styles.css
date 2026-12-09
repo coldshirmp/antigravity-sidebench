@@ -255,10 +255,51 @@ a:hover { color: color-mix(in srgb, var(--accent) 78%, var(--ink)); }
 .site-nav .nav-github {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin-left: 4px;
+  line-height: 1;
 }
 .site-nav .nav-github .ic { width: 12px; height: 12px; }
+
+.github-mark {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: block;
+  object-fit: contain;
+  align-self: center;
+}
+
+.site-nav .nav-github .github-mark { width: 20px; height: 20px; }
+
+:root[data-theme='dark'] .github-mark {
+  filter: invert(1);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.footer-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1;
+}
 
 .icon-btn {
   display: inline-grid;
@@ -362,6 +403,7 @@ html[lang='zh'] .lede { font-size: 16px; }
   align-items: center;
   justify-content: center;
   gap: 6px;
+  line-height: 1;
   min-height: 42px;
   padding: 0 16px;
   border-radius: var(--radius-sm);
@@ -906,9 +948,63 @@ html[lang='zh'] .limits li { font-size: 14.5px; }
 .footer-links a { color: var(--ink-soft); text-decoration: none; }
 .footer-links a:hover { color: var(--ink); text-decoration: underline; }
 
+.footer-links .github-mark { width: 20px; height: 20px; }
+
 .footer-fine { flex-basis: 100%; max-width: 82ch; line-height: 1.6; }
 
-/* reduced transparency */
+/* ---------------------------------------------------------- scroll motion */
+
+html.motion-ok {
+  scroll-behavior: smooth;
+}
+
+html.motion-ok body section[id] {
+  scroll-margin-top: 76px;
+}
+
+/* Elements animate in as they enter the viewport. The hidden state is only
+   applied when JavaScript is active and motion is allowed, so the page stays
+   fully visible for no-JS and reduced-motion visitors. */
+html.motion-ok .reveal {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0);
+  transition: opacity 620ms var(--ease), transform 720ms var(--ease);
+  transition-delay: var(--reveal-delay, 0ms);
+  will-change: opacity, transform;
+}
+
+html.motion-ok .reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+html.motion-ok .reveal.is-visible.is-settled {
+  will-change: auto;
+}
+
+/* The hero preview gets a slightly longer lift to lead the page. */
+html.motion-ok .panel-figure.reveal {
+  transform: translate3d(0, 32px, 0) scale(0.985);
+  transition: opacity 720ms var(--ease),
+    transform 880ms var(--ease);
+}
+
+html.motion-ok .panel-figure.reveal.is-visible {
+  transform: none;
+}
+
+/* Sticky header gains a faint shadow once the page is scrolled. */
+.site-header {
+  transition: box-shadow 240ms var(--ease), background-color 240ms var(--ease);
+}
+
+.site-header.is-scrolled {
+  box-shadow: 0 1px 0 var(--line-soft), 0 6px 20px -14px rgb(31 35 40 / 0.28);
+}
+
+:root[data-theme='dark'] .site-header.is-scrolled {
+  box-shadow: 0 1px 0 var(--line-soft), 0 6px 20px -14px rgb(0 0 0 / 0.8);
+}
 
 @media (prefers-reduced-transparency: reduce) {
   .site-header {
@@ -927,4 +1023,11 @@ html[lang='zh'] .limits li { font-size: 14.5px; }
     transition-duration: 0.01ms !important;
   }
   .caret { animation: none; }
+
+  html.motion-ok .reveal,
+  html.motion-ok .panel-figure.reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
 }
