@@ -358,12 +358,12 @@ export default function App() {
                     {pane === 'terminal' ? (
                       <div className="min-h-[268px] bg-[var(--term-bg)] px-3.5 py-3 font-mono text-[11.5px] leading-[1.8]">
                         <p className="m-0 whitespace-pre text-ink">
-                          <span className="text-[var(--add-fg)]">PS D:\_code_\antigravity-sidebench&gt;</span> npm test
+                          <span className="text-[var(--add-fg)]">PS C:\project\antigravity-sidebench&gt;</span> npm test
                         </p>
                         <p className="m-0 whitespace-pre text-soft">&gt; node scripts/test.mjs</p>
                         <p className="m-0 whitespace-pre text-soft">All checks passed.</p>
                         <p className="m-0 whitespace-pre text-ink">
-                          <span className="text-[var(--add-fg)]">PS D:\_code_\antigravity-sidebench&gt;</span>{' '}
+                          <span className="text-[var(--add-fg)]">PS C:\project\antigravity-sidebench&gt;</span>{' '}
                           <span className="inline-block h-[1.05em] w-[0.55em] translate-y-[0.16em] animate-[blink_1.1s_steps(1,end)_infinite] bg-ink/80" />
                         </p>
                       </div>
