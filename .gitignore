@@ -5,3 +5,6 @@ dist/
 Thumbs.db
 .env
 .env.local
+
+# Built by the Pages workflow from site-app/
+site/liquid-glass/

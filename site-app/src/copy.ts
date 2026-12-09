@@ -1,0 +1,207 @@
+export type Lang = 'en' | 'zh'
+
+export type Copy = {
+  nav: { features: string; install: string; keys: string; github: string }
+  hero: {
+    eyebrow: string
+    title: string
+    lede: string
+    install: string
+    source: string
+    meta: string
+  }
+  panel: { editor: string; diff: string; terminal: string; label: string }
+  features: { eyebrow: string; title: string; lede: string; items: { title: string; body: string }[] }
+  install: {
+    eyebrow: string
+    title: string
+    lede: string
+    copy: string
+    copying: string
+    copied: string
+    steps: { title: string; body?: string }[]
+    note: string
+  }
+  keys: { eyebrow: string; title: string; items: { keys: string[]; body: string }[] }
+  limits: { eyebrow: string; title: string; items: string[] }
+  footer: { docs: string; license: string; fine: string }
+  language: string
+}
+
+export const COPY: Record<Lang, Copy> = {
+  en: {
+    nav: { features: 'Features', install: 'Install', keys: 'Keys', github: 'GitHub' },
+    hero: {
+      eyebrow: 'Antigravity plugin',
+      title: 'Files, Git and a terminal, in the side panel.',
+      lede: 'antigravity-sidebench turns the side panel into a small workbench: every project’s files, a Monaco editor that checks the file before it writes, Git for each folder, and a real PowerShell session. The agent works in the same sandbox you do.',
+      install: 'Install antigravity-sidebench',
+      source: 'View source',
+      meta: 'MIT · Node.js 20+ · PowerShell 7 · MCP tools included',
+    },
+    panel: { editor: 'Editor', diff: 'Diff', terminal: 'Terminal', label: 'Panel views' },
+    features: {
+      eyebrow: 'What it does',
+      title: 'A workbench, not a preview pane.',
+      lede: 'Six things the panel does, all against the project folders Antigravity already knows about.',
+      items: [
+        {
+          title: 'One tree, every project',
+          body: 'antigravity-sidebench reads Antigravity’s project registry and groups folders by project. A folder shared by two projects appears under both and edits the same files.',
+        },
+        {
+          title: 'Nothing hidden',
+          body: 'node_modules, .git, dist, binaries: every file is listed. Each folder is read when you expand it, so a large repository still opens at once.',
+        },
+        {
+          title: 'An editor that checks first',
+          body: 'Monaco brings highlighting, find and replace. Ctrl+S verifies the file’s hash before writing, so a change made outside the panel is never overwritten.',
+        },
+        {
+          title: 'Diffs and history',
+          body: 'Working-tree changes render with diff2html. Open a file’s history, or a commit, without leaving the panel.',
+        },
+        {
+          title: 'Git for each folder',
+          body: 'Status, stage, unstage, commit, pull, push, revert, log, show, branches and checkout — per repository, not per workspace.',
+        },
+        {
+          title: 'A real terminal',
+          body: 'PowerShell 7 in a PTY, with tabs and its own font and theme settings, running beside your code and independent of the agent.',
+        },
+      ],
+    },
+    install: {
+      eyebrow: 'Install',
+      title: 'Three steps, about a minute.',
+      lede: 'Node.js 20 or newer and PowerShell 7 on your PATH. Git, for the source-control features.',
+      copy: 'Copy install commands',
+      copying: 'Copying',
+      copied: 'Copied',
+      steps: [
+        { title: 'Open the plugins folder', body: 'On macOS or Linux it is ~/.gemini/config/plugins.' },
+        { title: 'Clone, install and build' },
+        {
+          title: 'Restart Antigravity',
+          body: 'Open Customizations → Plugins, enable antigravity-sidebench, then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar.',
+        },
+      ],
+      note: 'After changing UI or server code, run npm run build again and restart the MCP server.',
+    },
+    keys: {
+      eyebrow: 'Keys',
+      title: 'Two shortcuts do most of the work.',
+      items: [
+        { keys: ['Ctrl', 'P'], body: 'Quick open a file in the current project.' },
+        { keys: ['Ctrl', 'S'], body: 'Save, after the hash check.' },
+      ],
+    },
+    limits: {
+      eyebrow: 'Boundaries',
+      title: 'What it touches.',
+      items: [
+        'Reads and writes run in the local MCP server; the panel never touches the filesystem directly.',
+        'Every path must resolve inside a project folder Antigravity registered. Traversal above those roots is rejected.',
+        'Symlinks are skipped. The editor opens UTF-8 text up to 8 MB; binary and larger files stay listed in the tree.',
+        'The terminal runs with your account and full shell privileges — commands typed there count as commands typed anywhere.',
+      ],
+    },
+    footer: {
+      docs: 'Documentation',
+      license: 'License',
+      fine: 'Independent project, not affiliated with or endorsed by Google. Antigravity is a Google product. Google Sans Flex and Google Sans Code are used under the SIL Open Font License 1.1.',
+    },
+    language: '中文',
+  },
+  zh: {
+    nav: { features: '功能', install: '安装', keys: '快捷键', github: 'GitHub' },
+    hero: {
+      eyebrow: 'Antigravity 插件',
+      title: '文件、Git 与终端，都在侧边栏里。',
+      lede: 'antigravity-sidebench 把侧边栏变成一张小工作台：每个项目的文件、写入前会校验的 Monaco 编辑器、按文件夹独立的 Git，以及一个真实的 PowerShell 会话。Agent 与你共用同一个沙箱。',
+      install: '安装 antigravity-sidebench',
+      source: '查看源码',
+      meta: 'MIT · Node.js 20+ · PowerShell 7 · 自带 MCP 工具',
+    },
+    panel: { editor: '编辑器', diff: '差异', terminal: '终端', label: '面板视图' },
+    features: {
+      eyebrow: '它做什么',
+      title: '是工作台，不是预览窗。',
+      lede: '面板能做六件事，全部作用在 Antigravity 已登记的项目文件夹上。',
+      items: [
+        {
+          title: '一棵树，装下所有项目',
+          body: 'antigravity-sidebench 读取 Antigravity 的项目登记表，按项目分组文件夹。被两个项目共用的文件夹会同时出现在两边，编辑的是同一份文件。',
+        },
+        {
+          title: '一个文件都不少',
+          body: 'node_modules、.git、dist、二进制文件都会列出。每个文件夹在展开时才读取，所以再大的仓库也能立刻打开。',
+        },
+        {
+          title: '写入前先校验的编辑器',
+          body: 'Monaco 提供高亮、查找与替换。Ctrl+S 会先校验文件哈希再写入，面板之外的改动不会被静默覆盖。',
+        },
+        {
+          title: '差异与历史',
+          body: '工作区改动由 diff2html 渲染。查看单个文件的历史或某次提交，不用离开面板。',
+        },
+        {
+          title: '每个文件夹独立 Git',
+          body: '状态、暂存、取消暂存、提交、拉取、推送、撤销、log、show、分支与切换——按仓库而不是按工作区。',
+        },
+        {
+          title: '真正的终端',
+          body: '运行在 PTY 里的 PowerShell 7，多个标签页，字体与主题独立配置，就摆在代码旁边，不依赖 Agent 会话。',
+        },
+      ],
+    },
+    install: {
+      eyebrow: '安装',
+      title: '三步，大约一分钟。',
+      lede: '需要 Node.js 20 以上、PATH 中的 PowerShell 7；要用源代码管理还需要 Git。',
+      copy: '复制安装命令',
+      copying: '正在复制',
+      copied: '已复制',
+      steps: [
+        { title: '打开插件目录', body: '在 macOS 或 Linux 上是 ~/.gemini/config/plugins。' },
+        { title: '克隆、安装并构建' },
+        {
+          title: '重启 Antigravity',
+          body: '打开「Customizations → Plugins」启用 antigravity-sidebench，启动 MCP 服务 antigravity-sidebench_editor，然后从侧边栏打开面板。',
+        },
+      ],
+      note: '改动 UI 或服务端代码后，重新执行 npm run build 并重启 MCP 服务。',
+    },
+    keys: {
+      eyebrow: '快捷键',
+      title: '两个快捷键完成大部分操作。',
+      items: [
+        { keys: ['Ctrl', 'P'], body: '在当前项目里快速打开文件。' },
+        { keys: ['Ctrl', 'S'], body: '校验哈希后保存。' },
+      ],
+    },
+    limits: {
+      eyebrow: '边界',
+      title: '它会碰到什么。',
+      items: [
+        '读写都发生在本地 MCP 服务里，面板不直接访问文件系统。',
+        '所有路径都必须落在 Antigravity 已登记的项目文件夹内，越过这些根目录的路径一律拒绝。',
+        '符号链接会被跳过。编辑器能打开 8 MB 以内的 UTF-8 文本；二进制与更大的文件仍然留在树里。',
+        '终端以你的账号和完整 shell 权限运行——在这里敲的命令，等同于在任何终端里敲的命令。',
+      ],
+    },
+    footer: {
+      docs: '文档',
+      license: '许可',
+      fine: '独立项目，与 Google 无隶属关系，也未获得其背书。Antigravity 是 Google 的产品。Google Sans Flex 与 Google Sans Code 依 SIL Open Font License 1.1 使用。',
+    },
+    language: 'EN',
+  },
+}
+
+export const REPO = 'https://github.com/coldshirmp/antigravity-sidebench'
+
+export const INSTALL_COMMANDS = `git clone ${REPO}.git
+cd antigravity-sidebench
+npm install
+npm run build`

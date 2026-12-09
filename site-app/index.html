@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#070b14" />
+    <script>
+      // Resolve the theme before first paint so neither theme ever flashes.
+      (function () {
+        var pref = null
+        try {
+          pref = localStorage.getItem('sidebench.theme')
+        } catch (e) {}
+        if (pref !== 'light' && pref !== 'dark') {
+          pref = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.dataset.theme = pref
+      })()
+    </script>
+    <title>antigravity-sidebench — files, Git and a terminal in the side panel</title>
+    <meta
+      name="description"
+      content="antigravity-sidebench is an Antigravity plugin that puts a file tree, a Monaco editor with hash-checked saves, per-folder Git and a PowerShell terminal in the side panel."
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

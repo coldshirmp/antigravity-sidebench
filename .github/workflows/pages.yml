@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'site-app/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -26,6 +27,19 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site-app/package-lock.json
+
+      - name: Install the glass site
+        run: npm ci --prefix site-app
+
+      - name: Build the glass site into site/liquid-glass
+        run: npm run build --prefix site-app
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

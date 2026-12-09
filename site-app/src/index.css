@@ -1,0 +1,185 @@
+@import 'tailwindcss';
+
+/* The theme is an attribute on <html>, set before first paint, so `dark:`
+   utilities and the glass fallbacks follow the switch rather than the OS. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme {
+  --font-sans: 'Google Sans Flex', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --font-mono: 'Google Sans Code', ui-monospace, SFMono-Regular, 'Cascadia Mono', Consolas,
+    monospace;
+
+  --color-page: var(--page-bg);
+  --color-ink: var(--ink);
+  --color-soft: var(--ink-soft);
+  --color-mute: var(--ink-mute);
+  --color-line: var(--line);
+  --color-hair: var(--line-soft);
+  --color-panel: var(--panel);
+  --color-panel-strong: var(--panel-strong);
+  --color-code: var(--code-bg);
+}
+
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('./assets/fonts/googlesansflex-latin.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('./assets/fonts/googlesanscode-latin.woff2') format('woff2');
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --page-bg: #f3f6fc;
+  --ink: #101725;
+  --ink-soft: #4a5464;
+  --ink-mute: #6b7688;
+
+  --line: rgb(15 23 42 / 0.12);
+  --line-soft: rgb(15 23 42 / 0.07);
+
+  --panel: rgb(255 255 255 / 0.62);
+  --panel-strong: rgb(255 255 255 / 0.86);
+  --code-bg: #ffffff;
+  --header-bg: rgb(246 249 253 / 0.68);
+
+  --code-key: #b4004e;
+  --code-str: #0a4a8f;
+  --code-fn: #6b3ec4;
+  --code-comment: #6b7688;
+  --add-bg: rgb(31 136 61 / 0.1);
+  --add-fg: #116329;
+  --del-bg: rgb(207 34 46 / 0.09);
+  --term-bg: rgb(255 255 255 / 0.72);
+
+  --scrim: radial-gradient(120% 80% at 50% 0%, rgb(243 246 252 / 0) 34%, rgb(243 246 252 / 0.92) 100%);
+  --panel-shadow: 0 30px 70px -45px rgb(15 23 42 / 0.4), 0 1px 2px rgb(15 23 42 / 0.05);
+  --field-1: radial-gradient(circle at 30% 30%, #8fb2ff, #cfdcff 62%, transparent 72%);
+  --field-2: radial-gradient(circle at 60% 40%, #8fe3da, #cdf3ee 62%, transparent 72%);
+  --field-3: radial-gradient(circle at 50% 50%, #c9b6ff, #e6ddff 62%, transparent 72%);
+  --field-opacity: 0.72;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --page-bg: #070b14;
+  --ink: #eef2f8;
+  --ink-soft: #a8b3c4;
+  --ink-mute: #7f8c9f;
+
+  --line: rgb(255 255 255 / 0.12);
+  --line-soft: rgb(255 255 255 / 0.07);
+
+  --panel: rgb(255 255 255 / 0.045);
+  --panel-strong: rgb(255 255 255 / 0.08);
+  --code-bg: #080d16;
+  --header-bg: rgb(7 11 20 / 0.55);
+
+  --code-key: #ff7b72;
+  --code-str: #a5d6ff;
+  --code-fn: #d2a8ff;
+  --code-comment: #8b949e;
+  --add-bg: rgb(46 160 67 / 0.18);
+  --add-fg: #3fb950;
+  --del-bg: rgb(248 81 73 / 0.14);
+  --term-bg: #050a12;
+
+  --scrim: radial-gradient(120% 80% at 50% 0%, rgb(7 11 20 / 0) 32%, rgb(7 11 20 / 0.9) 100%);
+  --panel-shadow: 0 40px 90px -50px rgb(0 0 0 / 0.9);
+  --field-1: radial-gradient(circle at 30% 30%, #3b6cff, #1b2f7a 60%, transparent 70%);
+  --field-2: radial-gradient(circle at 60% 40%, #22c2b6, #10605f 60%, transparent 70%);
+  --field-3: radial-gradient(circle at 50% 50%, #8b5cf6, #3a2a6b 60%, transparent 70%);
+  --field-opacity: 0.85;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
+body {
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition: background-color 260ms ease, color 260ms ease;
+}
+
+::selection {
+  background: rgb(79 140 255 / 0.28);
+  color: var(--ink);
+}
+
+/* Colour for the clear glass to bend: soft fields behind the whole page. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+}
+
+.backdrop-field {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(90px);
+  opacity: var(--field-opacity);
+}
+
+.backdrop-field:nth-child(1) {
+  width: 46rem;
+  height: 46rem;
+  top: -16rem;
+  left: -10rem;
+  background: var(--field-1);
+}
+
+.backdrop-field:nth-child(2) {
+  width: 38rem;
+  height: 38rem;
+  top: -6rem;
+  right: -8rem;
+  background: var(--field-2);
+  opacity: calc(var(--field-opacity) * 0.7);
+}
+
+.backdrop-field:nth-child(3) {
+  width: 40rem;
+  height: 40rem;
+  bottom: -18rem;
+  left: 32%;
+  background: var(--field-3);
+  opacity: calc(var(--field-opacity) * 0.64);
+}
+
+/* The supplied GitHub mark is a dark disc: invert it only where the page is dark. */
+[data-theme='dark'] .mark-github {
+  filter: invert(1);
+}
