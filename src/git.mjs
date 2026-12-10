@@ -5,7 +5,7 @@
  */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { realpath, readFile as readFileFs } from 'node:fs/promises';
+import { realpath, readFile as readFileFs, rm, stat as statFs } from 'node:fs/promises';
 
 /**
  * @param {string} cwd
@@ -87,7 +87,55 @@ function parsePorcelainLine(porcelainLine) {
 }
 
 /**
- * @typedef {{ abs: string, index: string, worktree: string, kind: 'staged'|'modified'|'untracked'|'deleted'|'other' }} GitChange
+ * Map repo-relative path -> { added, removed } from `git diff --numstat` output.
+ * Rename entries keep the new path, matching parsePorcelainLine().
+ */
+function parseNumstatMap(stdout) {
+  /** @type {Map<string, { added: number, removed: number }>} */
+  const map = new Map();
+  for (const line of (stdout ?? '').split('\n')) {
+    if (!line.trim()) continue;
+    const parts = line.split('\t');
+    if (parts.length < 3) continue;
+    const addedRaw = parts[0];
+    const removedRaw = parts[1];
+    let rel = parts.slice(2).join('\t').trim();
+    if (rel.includes('=>')) {
+      const brace = rel.match(/\{(.*?)\s*=>\s*(.*?)\}/);
+      rel = brace ? rel.replace(/\{(.*?)\s*=>\s*(.*?)\}/, '$2') : rel.split('=>').pop().trim();
+    }
+    rel = rel.replace(/^"|"$/g, '');
+    const added = addedRaw === '-' ? 0 : Number.parseInt(addedRaw, 10);
+    const removed = removedRaw === '-' ? 0 : Number.parseInt(removedRaw, 10);
+    if (!Number.isFinite(added) || !Number.isFinite(removed)) continue;
+    map.set(rel.split('\\').join('/').toLowerCase(), { added, removed });
+  }
+  return map;
+}
+
+/**
+ * 未跟踪文件没有 diff，整份文件都算新增。为避免卡顿限制文件数与体积。
+ * @returns {Promise<number|null>} 行数；二进制/超大/读不到时返回 null
+ */
+async function countUntrackedLines(absPath) {
+  const MAX_BYTES = 512 * 1024;
+  try {
+    const info = await statFs(absPath);
+    if (!info.isFile() || info.size > MAX_BYTES) return null;
+    const bytes = await readFileFs(absPath);
+    if (bytes.includes(0)) return null;
+    const text = bytes.toString('utf8');
+    if (!text) return 0;
+    const lines = text.split('\n');
+    return text.endsWith('\n') ? lines.length - 1 : lines.length;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @typedef {{ abs: string, index: string, worktree: string, kind: 'staged'|'modified'|'untracked'|'deleted'|'other',
+ *   worktreeAdded?: number, worktreeRemoved?: number, stagedAdded?: number, stagedRemoved?: number }} GitChange
  */
 
 /**
@@ -100,7 +148,7 @@ export async function gitStatusSnapshot(repoRoot) {
 
   // 默认会把未跟踪目录折叠成一条（如 `?? docs/`），导致改动文件数与
   // `git diff` / 文件树看到的数量不一致；-uall 展开每个未跟踪文件。
-  const { stdout } = await runGit(repoRoot, ['status', '--porcelain=v1', '-uall']);
+  const { stdout } = await runGit(repoRoot, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-uall']);
   /** @type {GitChange[]} */
   const changes = [];
   for (const line of stdout.split('\n').filter(Boolean)) {
@@ -120,6 +168,47 @@ export async function gitStatusSnapshot(repoRoot) {
     });
   }
   const dirtyCount = changes.length;
+
+  // 行数统计：未暂存 = 索引 vs 工作区；已暂存 = HEAD vs 索引。
+  // 未跟踪文件不在 diff 里，整份文件计为新增行。
+  if (changes.length) {
+    const [worktree, cached] = await Promise.all([
+      runGit(repoRoot, ['-c', 'core.quotepath=false', 'diff', '--numstat'], { allowFail: true }),
+      runGit(repoRoot, ['-c', 'core.quotepath=false', 'diff', '--numstat', '--cached'], { allowFail: true }),
+    ]);
+    const worktreeMap = parseNumstatMap(worktree.stdout);
+    const cachedMap = parseNumstatMap(cached.stdout);
+    let untrackedCounted = 0;
+    for (const change of changes) {
+      let rel;
+      try {
+        rel = pathToRepoRelative(repoRoot, change.abs).toLowerCase();
+      } catch {
+        continue;
+      }
+      if (change.kind === 'untracked') {
+        if (untrackedCounted >= 100) continue;
+        const lines = await countUntrackedLines(change.abs);
+        if (lines !== null) {
+          untrackedCounted += 1;
+          change.worktreeAdded = lines;
+          change.worktreeRemoved = 0;
+        }
+        continue;
+      }
+      const wt = worktreeMap.get(rel);
+      if (wt) {
+        change.worktreeAdded = wt.added;
+        change.worktreeRemoved = wt.removed;
+      }
+      const st = cachedMap.get(rel);
+      if (st) {
+        change.stagedAdded = st.added;
+        change.stagedRemoved = st.removed;
+      }
+    }
+  }
+
   return { branch, changes, dirtyCount };
 }
 
@@ -159,6 +248,36 @@ export async function gitPush(repoRoot) {
 export async function gitRevertWorktree(repoRoot, absPath) {
   const rel = pathToRepoRelative(repoRoot, absPath);
   await runGit(repoRoot, ['restore', '--worktree', '--source=HEAD', '--', rel]);
+}
+
+/**
+ * Discard worktree changes for many files at once.
+ * Tracked files are restored from HEAD; untracked files are deleted.
+ * A path that cannot be restored (e.g. staged-new with no HEAD entry) is
+ * reported instead of aborting the whole batch.
+ * @param {string} repoRoot
+ * @param {{ abs: string, untracked?: boolean }[]} entries
+ */
+export async function gitRevertWorktreeMany(repoRoot, entries) {
+  let restored = 0;
+  let deleted = 0;
+  /** @type {string[]} */
+  const failed = [];
+  for (const entry of entries) {
+    try {
+      if (entry.untracked) {
+        await rm(entry.abs, { force: true });
+        deleted += 1;
+        continue;
+      }
+      const rel = pathToRepoRelative(repoRoot, entry.abs);
+      await runGit(repoRoot, ['restore', '--worktree', '--source=HEAD', '--', rel]);
+      restored += 1;
+    } catch {
+      failed.push(entry.abs);
+    }
+  }
+  return { restored, deleted, failed };
 }
 
 /**

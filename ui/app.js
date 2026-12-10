@@ -146,6 +146,8 @@ const state = {
   sidebarCollapsed: false,
   /** pending git revert abs */
   revertTarget: '',
+  /** pending batch revert: { repoRoot, paths } */
+  revertBatch: null,
   /** editor | diff | history */
   viewMode: 'editor',
   /** text | image —— 图片走预览通道，不进编辑器 */
@@ -1125,32 +1127,120 @@ function pathJoinRepo(repoRoot, rel) {
   return normalizeAbs(`${repoRoot}${sep}${rel.replace(/\//g, sep)}`);
 }
 
-async function populateBranchSelect(select, repoRoot, currentBranch) {
-  select.disabled = true;
+async function populateBranchMenu(list, repoRoot, currentBranch) {
+  const loading = document.createElement('div');
+  loading.className = 'select-option scm-branch-option';
+  loading.textContent = '加载中…';
+  list.replaceChildren(loading);
   try {
     const data = await callTool('git_branches', { repoRoot });
-    select.replaceChildren();
     const current = data.current || currentBranch;
+    const rows = [];
     for (const b of data.branches ?? []) {
-      const opt = document.createElement('option');
-      opt.value = b.name;
-      opt.textContent = b.name;
-      if (b.name === current) opt.selected = true;
-      select.append(opt);
+      const row = document.createElement('div');
+      row.className = 'select-option scm-branch-option';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(b.name === current));
+      row.dataset.branch = b.name;
+      row.title = b.name;
+      if (b.name === current) row.append(iconEl('check', 'ic-sm'));
+      const name = document.createElement('span');
+      name.className = 'opt-name';
+      name.textContent = b.name;
+      row.append(name);
+      rows.push(row);
     }
+    if (!rows.length) {
+      const empty = document.createElement('div');
+      empty.className = 'select-option scm-branch-option';
+      empty.textContent = currentBranch;
+      rows.push(empty);
+    }
+    list.replaceChildren(...rows);
   } catch {
-    const opt = document.createElement('option');
-    opt.value = currentBranch;
-    opt.textContent = currentBranch;
-    select.append(opt);
-  } finally {
-    select.disabled = false;
+    const row = document.createElement('div');
+    row.className = 'select-option scm-branch-option';
+    row.dataset.branch = currentBranch;
+    row.textContent = currentBranch;
+    list.replaceChildren(row);
   }
+}
+
+/** 分支下拉：不受 select 原生宽度限制，触发器按内容撑开，名字完整显示。 */
+function buildBranchPicker(git) {
+  const wrap = document.createElement('div');
+  wrap.className = 'scm-branch-wrap';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'select-trigger scm-branch-trigger';
+  btn.setAttribute('role', 'combobox');
+  btn.setAttribute('aria-haspopup', 'listbox');
+  btn.setAttribute('aria-expanded', 'false');
+  btn.setAttribute('aria-label', '分支');
+  btn.title = `当前分支：${git.branch || '未知'}（选择以切换）`;
+
+  const label = document.createElement('span');
+  label.className = 'select-label';
+  label.textContent = git.branch || '未知分支';
+
+  const chevron = document.createElement('span');
+  chevron.className = 'select-chevron';
+  chevron.append(iconEl('chevrons-up-down'));
+  btn.append(label, chevron);
+
+  const list = document.createElement('div');
+  list.className = 'select-list scm-branch-list';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', '分支列表');
+
+  const setOpen = (open) => {
+    list.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', String(open));
+    if (!open) list.classList.remove('up');
+  };
+
+  btn.addEventListener('click', () => {
+    const open = !list.classList.contains('open');
+    if (!open) {
+      setOpen(false);
+      return;
+    }
+    void populateBranchMenu(list, git.repoRoot, git.branch);
+    setOpen(true);
+    // 面板底部空间不足时向上展开，避免被文件树滚动容器裁掉。
+    const host = el.tree.getBoundingClientRect();
+    const anchor = btn.getBoundingClientRect();
+    const height = Math.min(list.scrollHeight, host.height);
+    if (anchor.bottom + height + 6 > host.bottom - 8 && anchor.top - height - 6 > host.top + 8) {
+      list.classList.add('up');
+    }
+  });
+
+  list.addEventListener('click', (event) => {
+    const row = event.target.closest('.scm-branch-option');
+    const next = row?.dataset.branch;
+    if (!next) return;
+    setOpen(false);
+    btn.focus();
+    if (next !== git.branch) confirmCheckout(git.repoRoot, next, git.branch);
+  });
+
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !list.classList.contains('open')) return;
+    event.stopPropagation();
+    setOpen(false);
+    btn.focus();
+  });
+
+  wrap.append(btn, list);
+  return wrap;
 }
 
 function confirmCheckout(repoRoot, branch, current) {
   state.checkoutPending = { repoRoot, branch };
   state.revertTarget = '';
+  state.revertBatch = null;
   openDialog({
     title: '切换分支',
     message: `将切换到「${branch}」。未提交的本地改动可能导致切换失败。`,
@@ -1231,7 +1321,40 @@ function scmLabeledButton(iconName, label, title, onClick, extraClass = '') {
   return btn;
 }
 
-function appendScmChangeRow(wrap, git, ch) {
+/** 统计某个文件在一侧的增删行数。 */
+function scmCountsFor(ch, side) {
+  const added = side === 'staged' ? ch.stagedAdded : ch.worktreeAdded;
+  const removed = side === 'staged' ? ch.stagedRemoved : ch.worktreeRemoved;
+  return {
+    added: Number.isFinite(added) ? added : 0,
+    removed: Number.isFinite(removed) ? removed : 0,
+    known: Number.isFinite(added) && Number.isFinite(removed),
+  };
+}
+
+/** +12 -3 形式的行数统计。 */
+function scmStatEl(added, removed, titleText) {
+  const stat = document.createElement('span');
+  stat.className = 'scm-stat';
+  if (added) {
+    const plus = document.createElement('span');
+    plus.className = 'add';
+    plus.textContent = `+${added}`;
+    stat.append(plus);
+  }
+  if (removed) {
+    const minus = document.createElement('span');
+    minus.className = 'del';
+    minus.textContent = `-${removed}`;
+    stat.append(minus);
+  }
+  stat.title = titleText;
+  // 点在统计数字上不应该顺带切换勾选。
+  stat.addEventListener('click', (e) => e.preventDefault());
+  return stat;
+}
+
+function appendScmChangeRow(wrap, git, ch, side = 'unstaged') {
   const isStaged = ch.index !== ' ' && ch.index !== '?';
   const isUntracked = ch.index === '?' && ch.worktree === '?';
   const row = document.createElement('div');
@@ -1240,11 +1363,14 @@ function appendScmChangeRow(wrap, git, ch) {
   const cb = document.createElement('input');
   cb.type = 'checkbox';
   cb.title = '勾选后可直接暂存或提交';
+  cb.dataset.abs = ch.abs;
   const pick = scmPickSet(git.repoRoot);
   cb.checked = pick.has(ch.abs);
   cb.addEventListener('change', () => {
     if (cb.checked) pick.add(ch.abs);
     else pick.delete(ch.abs);
+    const section = row.closest('.scm-section');
+    if (section) syncScmSectionChecks(section);
   });
   const badge = document.createElement('span');
   const b = gitBadgeForAbs(git, ch.abs) || '改动';
@@ -1259,6 +1385,11 @@ function appendScmChangeRow(wrap, git, ch) {
     if (ch.kind !== 'deleted' && ch.worktree !== 'D') void openFile(ch.abs);
   });
   lab.append(cb, badge, pathSpan);
+
+  const counts = scmCountsFor(ch, side);
+  if (counts.known && (counts.added || counts.removed)) {
+    lab.append(scmStatEl(counts.added, counts.removed, `新增 ${counts.added} 行，删除 ${counts.removed} 行`));
+  }
 
   const actions = document.createElement('span');
   actions.className = 'scm-row-actions';
@@ -1652,6 +1783,87 @@ function makeRow({ abs, type, label, depth, isExpanded, onClick, gitBadge = '', 
   return row;
 }
 
+/** 同步分区表头的全选框：全选 / 半选 / 未选。 */
+function syncScmSectionChecks(section) {
+  const boxes = [...section.querySelectorAll('.scm-change input[type="checkbox"]')];
+  const head = section.querySelector('.scm-checkall');
+  if (!head || !boxes.length) return;
+  const picked = boxes.filter((box) => box.checked).length;
+  head.checked = picked === boxes.length;
+  head.indeterminate = picked > 0 && picked < boxes.length;
+}
+
+/** 一段改动列表（已暂存 / 未暂存），表头带全选框。 */
+function appendScmSection(body, git, label, changes, { canDiscard = false, side = 'unstaged' } = {}) {
+  const section = document.createElement('div');
+  section.className = 'scm-section';
+
+  const title = document.createElement('div');
+  title.className = 'scm-section-title';
+  const all = document.createElement('input');
+  all.type = 'checkbox';
+  all.className = 'scm-checkall';
+  all.title = `全选${label}的文件`;
+  all.setAttribute('aria-label', `全选${label}的文件`);
+  const text = document.createElement('span');
+  text.className = 'scm-section-label';
+  text.textContent = `${label} ${changes.length}`;
+  title.append(all, text);
+
+  // 分区合计（包含未跟踪文件）。
+  const total = changes.reduce((acc, ch) => {
+    const counts = scmCountsFor(ch, side);
+    if (counts.known) {
+      acc.added += counts.added;
+      acc.removed += counts.removed;
+    }
+    return acc;
+  }, { added: 0, removed: 0 });
+  if (total.added || total.removed) {
+    const stat = scmStatEl(total.added, total.removed,
+      `合计：新增 ${total.added} 行，删除 ${total.removed} 行`);
+    stat.classList.add('scm-stat-total');
+    title.append(stat);
+  }
+
+  if (canDiscard) {
+    const discard = document.createElement('button');
+    discard.type = 'button';
+    discard.className = 'scm-section-action';
+    discard.title = '丢弃勾选的改动（未跟踪文件会被删除）';
+    discard.innerHTML = `${icon('undo-2', 'ic-sm')}<span>丢弃所选</span>`;
+    discard.addEventListener('click', () => {
+      const picked = [...section.querySelectorAll('.scm-change input[type="checkbox"]')]
+        .filter((box) => box.checked)
+        .map((box) => box.dataset.abs)
+        .filter(Boolean);
+      confirmDiscardSelected(git.repoRoot, picked);
+    });
+    title.append(discard);
+  }
+
+  section.append(title);
+
+  for (const ch of changes) appendScmChangeRow(section, git, ch, side);
+
+  all.addEventListener('change', () => {
+    const pick = scmPickSet(git.repoRoot);
+    for (const box of section.querySelectorAll('.scm-change input[type="checkbox"]')) {
+      box.checked = all.checked;
+      const abs = box.dataset.abs;
+      if (!abs) continue;
+      if (all.checked) pick.add(abs);
+      else pick.delete(abs);
+    }
+    syncScmSectionChecks(section);
+  });
+
+  // 上一次留下的勾选可能只覆盖部分文件，首次渲染就对齐全选框状态。
+  syncScmSectionChecks(section);
+  body.append(section);
+  return section;
+}
+
 function buildScmPanel(git) {
   const key = repoKey(git.repoRoot);
   const expanded = state.scmExpanded.has(key);
@@ -1679,18 +1891,8 @@ function buildScmPanel(git) {
     else state.scmExpanded.add(key);
     renderTree();
   });
-  const branchSelect = document.createElement('select');
-  branchSelect.className = 'scm-branch';
-  branchSelect.title = `当前分支：${git.branch || '未知'}（选择以切换）`;
-  branchSelect.setAttribute('aria-label', '分支');
-  branchSelect.addEventListener('change', () => {
-    const next = branchSelect.value;
-    const prev = git.branch;
-    branchSelect.value = prev;
-    if (next && next !== prev) confirmCheckout(git.repoRoot, next, prev);
-  });
-  void populateBranchSelect(branchSelect, git.repoRoot, git.branch);
-  head.append(titleBtn, branchSelect);
+  const branchWrap = buildBranchPicker(git);
+  head.append(titleBtn, branchWrap);
   wrap.append(head);
 
   const body = document.createElement('div');
@@ -1728,20 +1930,8 @@ function buildScmPanel(git) {
     } else {
       const staged = stagedChanges(changes);
       const unstaged = unstagedChanges(changes);
-      if (staged.length) {
-        const title = document.createElement('div');
-        title.className = 'scm-section-title';
-        title.textContent = `已暂存 ${staged.length}`;
-        body.append(title);
-        for (const ch of staged) appendScmChangeRow(body, git, ch);
-      }
-      if (unstaged.length) {
-        const title = document.createElement('div');
-        title.className = 'scm-section-title';
-        title.textContent = `未暂存 ${unstaged.length}`;
-        body.append(title);
-        for (const ch of unstaged) appendScmChangeRow(body, git, ch);
-      }
+      if (staged.length) appendScmSection(body, git, '已暂存', staged, { side: 'staged' });
+      if (unstaged.length) appendScmSection(body, git, '未暂存', unstaged, { canDiscard: true, side: 'unstaged' });
     }
   }
 
@@ -1819,6 +2009,7 @@ async function scmPush(repoRoot) {
 
 function confirmGitRevert(abs) {
   state.revertTarget = abs;
+  state.revertBatch = null;
   openDialog({
     title: '丢弃改动？',
     message: `「${basename(abs)}」将恢复为最近一次提交的内容，此操作无法撤销。`,
@@ -1826,19 +2017,67 @@ function confirmGitRevert(abs) {
   });
 }
 
-async function runGitRevertIfPending() {
-  const abs = state.revertTarget;
+/** 批量丢弃：只处理当前分区里勾选的文件。 */
+function confirmDiscardSelected(repoRoot, paths) {
+  if (!paths.length) {
+    toast('请先勾选要丢弃的文件。');
+    return;
+  }
+  state.revertBatch = { repoRoot, paths };
   state.revertTarget = '';
+  openDialog({
+    title: '丢弃所选改动？',
+    message: `将丢弃 ${paths.length} 个文件的改动：已跟踪文件恢复为最近一次提交的内容，`
+      + '未跟踪文件会被删除。此操作无法撤销。',
+    okLabel: '丢弃改动',
+  });
+}
+
+/** 丢弃后如果正打开着这些文件，刷新或关闭编辑器。 */
+async function reloadAfterRevert(paths) {
+  if (!state.openAbs || !paths.some((p) => pathEquals(p, state.openAbs))) return;
+  try {
+    const doc = await callTool('read_file', { abs: state.openAbs });
+    applyDocToEditor(state.openAbs, doc.content);
+    state.version = doc.version;
+    state.dirty = false;
+  } catch {
+    closeEditorPane();
+  }
+}
+
+async function runGitRevertIfPending() {
+  const batch = state.revertBatch;
+  const abs = state.revertTarget;
+  state.revertBatch = null;
+  state.revertTarget = '';
+
+  if (batch) {
+    startAction('正在丢弃改动…');
+    try {
+      const result = await callTool('git_revert', { repoRoot: batch.repoRoot, paths: batch.paths });
+      const pick = scmPickSet(batch.repoRoot);
+      for (const p of batch.paths) pick.delete(p);
+      await reloadAfterRevert(batch.paths);
+      const parts = [`已丢弃 ${result.restored ?? 0} 个文件的改动`];
+      if (result.deleted) parts.push(`删除 ${result.deleted} 个未跟踪文件`);
+      if (result.failed?.length) parts.push(`${result.failed.length} 个文件未能丢弃`);
+      toast(parts.join('，'));
+      await loadAll(true);
+      await refreshGitRepo(batch.repoRoot);
+    } catch (error) {
+      toast(error.message || '丢弃失败');
+    } finally {
+      finishAction();
+    }
+    return;
+  }
+
   if (!abs) return;
   try {
     await callTool('git_revert', { abs });
     toast(`已撤销：${basename(abs)}`);
-    if (state.openAbs === abs) {
-      const doc = await callTool('read_file', { abs });
-      applyDocToEditor(abs, doc.content);
-      state.version = doc.version;
-      state.dirty = false;
-    }
+    await reloadAfterRevert([abs]);
     await loadAll(true);
   } catch (error) {
     toast(error.message || '撤销失败');
@@ -2739,13 +2978,23 @@ document.addEventListener('mousedown', (event) => {
   setHistoryRepoSelectOpen(false);
 });
 
+/* 源代码管理里的分支下拉：点外部收起。面板每次重绘都会重建，统一在 document 上处理。 */
+document.addEventListener('mousedown', (event) => {
+  for (const list of document.querySelectorAll('.scm-branch-list.open')) {
+    const wrap = list.closest('.scm-branch-wrap');
+    if (wrap?.contains(event.target)) continue;
+    list.classList.remove('open', 'up');
+    wrap?.querySelector('.scm-branch-trigger')?.setAttribute('aria-expanded', 'false');
+  }
+});
+
 el.overlayOk.addEventListener('click', async () => {
   if (state.checkoutPending) {
     el.overlay.classList.add('hidden');
     await runCheckoutIfPending();
     return;
   }
-  if (state.revertTarget) {
+  if (state.revertTarget || state.revertBatch) {
     el.overlay.classList.add('hidden');
     await runGitRevertIfPending();
     return;
@@ -2759,8 +3008,9 @@ el.overlayCancel.addEventListener('click', () => {
     el.overlay.classList.add('hidden');
     return;
   }
-  if (state.revertTarget) {
+  if (state.revertTarget || state.revertBatch) {
     state.revertTarget = '';
+    state.revertBatch = null;
     el.overlayOk.textContent = '放弃未保存并继续';
     el.overlay.classList.add('hidden');
     return;

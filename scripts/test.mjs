@@ -8,7 +8,7 @@
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { execSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -374,6 +374,23 @@ try {
     check('git_revert restores worktree file', revertResult.isError !== true, revertResult.content?.[0]?.text || '');
     const reverted = await readFile(readmePath, 'utf8');
     check('git_revert content restored', reverted.trim() === '# Dirty', JSON.stringify(reverted));
+
+    // 批量丢弃：已跟踪文件恢复为 HEAD，未跟踪文件被删除。
+    await writeFile(readmePath, '# Revert Batch\n', 'utf8');
+    const untrackedPath = path.join(alphaGitFolder.git.repoRoot, 'scratch-note.txt');
+    await writeFile(untrackedPath, 'temp\n', 'utf8');
+    const batchResult = await client.callTool({ name: 'git_revert', arguments: {
+      repoRoot: alphaGitFolder.git.repoRoot,
+      paths: [readmePath, untrackedPath],
+    } });
+    check('git_revert batch accepted', batchResult.isError !== true, batchResult.content?.[0]?.text || '');
+    const batchReverted = await readFile(readmePath, 'utf8');
+    check('git_revert batch restores tracked file', batchReverted.trim() === '# Dirty', JSON.stringify(batchReverted));
+    const untrackedStillThere = await stat(untrackedPath).then(() => true).catch(() => false);
+    check('git_revert batch deletes untracked file', untrackedStillThere === false);
+    check('git_revert batch reports counts', batchResult.structuredContent?.restored === 1
+      && batchResult.structuredContent?.deleted === 1,
+    JSON.stringify({ restored: batchResult.structuredContent?.restored, deleted: batchResult.structuredContent?.deleted }));
 
     const branches = (await client.callTool({ name: 'git_branches', arguments: { repoRoot: alphaGitFolder.git.repoRoot } })).structuredContent;
     check('git_branches lists current', Boolean(branches.current));

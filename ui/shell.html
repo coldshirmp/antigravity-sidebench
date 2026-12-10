@@ -559,27 +559,30 @@
   /* ------------------------------------------------------ source control */
   .scm-block {
     margin: var(--space-2xs) 0 var(--space-xs);
-    padding: 0 var(--space-2xs) var(--space-xs);
+    /* 与文件树的子层缩进对齐：4px 行内边距 + 14px 一级缩进 */
+    padding: 0 var(--space-2xs) var(--space-xs) calc(var(--space-2xs) + 14px);
     border-top: var(--rule-hair, 1px) solid var(--line-soft);
     background: transparent;
-    overflow: hidden;
+    container-type: inline-size;
   }
 
   .scm-head {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-xs);
+    gap: var(--space-2xs) var(--space-xs);
     min-height: 34px;
-    padding: var(--space-2xs) var(--space-xs) var(--space-2xs) var(--space-xs);
+    padding: var(--space-2xs) 0;
   }
 
   .scm-toggle {
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 auto;
+    min-width: 96px;
     height: 24px;
     justify-content: flex-start;
-    gap: var(--space-xs);
-    padding: 0 var(--space-2xs);
+    gap: var(--space-2xs);
+    padding: 0;
     border-color: transparent;
     background: transparent;
     font-weight: var(--fw-semibold);
@@ -589,17 +592,48 @@
   .scm-toggle[aria-expanded="true"] .ic { transform: rotate(90deg); }
   .scm-toggle .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 
-  .scm-branch {
-    flex: 0 1 auto;
+  /* 分支选择：触发器按内容撑开，完整显示分支名；下拉列表列出全部分支。 */
+  .scm-branch-wrap {
+    flex: none;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .scm-branch-trigger {
     width: auto;
-    min-width: 88px;
-    max-width: min(168px, 42%);
-    height: 26px;
+    min-width: 100%;
+    max-width: 100%;
+    height: auto;
+    min-height: 26px;
+    gap: var(--space-2xs);
+    padding: 3px var(--space-2xs) 3px var(--space-xs);
+    border-radius: var(--radius-sm);
+    box-shadow: none;
     font-size: var(--fs-sm);
-    line-height: 1.45;
+    font-weight: var(--fw-medium);
+    line-height: 1.35;
+  }
+  .scm-branch-trigger .select-label {
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .scm-branch-trigger .select-chevron .ic { width: 12px; height: 12px; }
+  /* 下拉跟随头部宽度展开，长分支名换行显示，既不截断也不超出侧栏。 */
+  .scm-branch-list {
+    left: 0;
+    right: 0;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+  .scm-branch-list.up { top: auto; bottom: calc(100% + 6px); }
+  .scm-branch-list .scm-branch-option .opt-name {
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
-  .scm-body { padding: 0 var(--space-xs) var(--space-xs); }
+  .scm-body { padding: 0 0 var(--space-xs); }
   .scm-block:not(.expanded) .scm-body { display: none; }
 
   .scm-msg { font-size: var(--fs-sm); }
@@ -615,15 +649,51 @@
   .scm-section-title {
     display: flex;
     align-items: center;
-    gap: var(--space-xs);
+    gap: var(--space-2xs);
     margin: var(--space-sm) 0 var(--space-3xs);
     color: var(--fg-mute);
     font-size: var(--fs-xs);
     font-weight: var(--fw-medium);
   }
+  .scm-section-title .scm-checkall { flex: none; }
+  .scm-section-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .scm-stat-total {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+  }
   .scm-section-title::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }
+  .scm-section-action {
+    order: 1;
+    flex: none;
+    gap: var(--space-3xs);
+    height: 20px;
+    padding: 0 var(--space-2xs);
+    border-color: transparent;
+    background: transparent;
+    color: var(--err);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+  }
+  .scm-section-action .ic { width: 12px; height: 12px; }
+  .scm-section-action:hover:not(:disabled) {
+    background: var(--err-soft);
+    border-color: transparent;
+    color: var(--err);
+  }
+  /* 侧栏很窄时只保留图标，保证合计与按钮不溢出。 */
+  @container (max-width: 200px) {
+    .scm-section-action span { display: none; }
+    .scm-section-action { padding: 0 var(--space-3xs); }
+  }
 
   .scm-change {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-2xs);
@@ -634,7 +704,8 @@
     color: var(--fg-soft);
     font-size: var(--fs-sm);
   }
-  .scm-change:hover { background: var(--bg-hover); }
+  .scm-change:hover,
+  .scm-change:focus-within { background: var(--bg-hover); }
   .scm-change label { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2xs); cursor: pointer; }
   .scm-change .path {
     flex: 1;
@@ -645,8 +716,32 @@
     color: var(--fg);
   }
   .scm-change .path:hover { color: var(--ring); text-decoration: underline; }
+  .scm-stat {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    margin-left: auto;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .scm-stat .add { color: var(--ok); }
+  .scm-stat .del { color: var(--err); }
 
-  .scm-row-actions { flex: none; display: flex; align-items: center; gap: 1px; opacity: 0; transition: opacity var(--ease); }
+  .scm-row-actions {
+    position: absolute;
+    right: var(--space-2xs);
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    padding-left: var(--space-xs);
+    background: inherit;
+    opacity: 0;
+    transition: opacity var(--ease);
+  }
   .scm-change:hover .scm-row-actions,
   .scm-change:focus-within .scm-row-actions { opacity: 1; }
   /* No hover on touch devices: keep the row actions permanently visible. */
@@ -1938,7 +2033,6 @@
     .brand { display: none; }
     .topbar { gap: var(--space-2xs); }
     .scm-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .scm-branch { max-width: 120px; min-width: 72px; }
   }
 
   @media (max-width: 440px) {
@@ -1958,7 +2052,6 @@
     .history-layout { grid-template-columns: minmax(120px, 44%) minmax(0, 1fr); }
     .scm-actions { gap: var(--space-2xs); }
     .scm-actions button { padding: 0 var(--space-3xs); gap: var(--space-3xs); }
-    .scm-branch { max-width: 96px; min-width: 64px; }
     .scm-toggle .label { font-size: var(--fs-xs); }
   }
 

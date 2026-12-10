@@ -22,6 +22,7 @@ import {
   gitPull,
   gitPush,
   gitRevertWorktree,
+  gitRevertWorktreeMany,
   gitStage,
   gitStatusSnapshot,
   gitTopLevel,
@@ -1080,24 +1081,66 @@ server.registerTool('git_push', {
 });
 
 server.registerTool('git_revert', {
-  title: 'Git 撤销工作区文件',
-  description: '丢弃单个文件的工作区改动，恢复为 HEAD（危险，需 UI 确认）。',
-  inputSchema: { abs: z.string().min(1).max(2000) },
+  title: 'Git 丢弃工作区改动',
+  description: '丢弃文件的工作区改动，恢复为 HEAD（未跟踪文件会被删除）。传 paths 可一次丢弃多个文件（危险，需 UI 确认）。',
+  inputSchema: {
+    abs: z.string().min(1).max(2000).optional(),
+    repoRoot: z.string().min(1).max(2000).optional(),
+    paths: z.array(z.string().min(1).max(2000)).min(1).max(500).optional(),
+  },
   _meta: agentAndModel,
-}, async ({ abs }) => {
+}, async ({ abs, repoRoot, paths }) => {
   try {
     const projects = await loadProjects();
     const allowedRoots = projects.flatMap((p) => p.folders);
+
+    if (paths?.length) {
+      if (!repoRoot) throw new Error('缺少仓库路径。');
+      const root = await assertRepoAllowed(repoRoot, allowedRoots);
+      const before = await gitStatusSnapshot(root);
+      const untrackedKeys = new Set(
+        (before.changes ?? [])
+          .filter((c) => c.kind === 'untracked')
+          .map((c) => path.normalize(c.abs).toLowerCase()),
+      );
+      const entries = [];
+      for (const target of paths) {
+        // 删除过的文件不存在于磁盘，因此不能要求 mustExist。
+        const safe = await safeAbsPath(target, allowedRoots);
+        if (path.relative(root, safe).startsWith('..')) {
+          throw new Error('文件不在该 Git 仓库内。');
+        }
+        entries.push({ abs: safe, untracked: untrackedKeys.has(path.normalize(safe).toLowerCase()) });
+      }
+      const result = await gitRevertWorktreeMany(root, entries);
+      const snap = await gitStatusSnapshot(root);
+      const done = result.restored + result.deleted;
+      const parts = [`已丢弃 ${done} 个文件的改动`];
+      if (result.deleted) parts.push(`删除 ${result.deleted} 个未跟踪文件`);
+      if (result.failed.length) parts.push(`${result.failed.length} 个文件未能丢弃`);
+      return {
+        content: [{ type: 'text', text: parts.join('，') }],
+        structuredContent: {
+          repoRoot: root,
+          restored: result.restored,
+          deleted: result.deleted,
+          failed: result.failed,
+          ...snap,
+        },
+      };
+    }
+
+    if (!abs) throw new Error('缺少文件路径。');
     const safe = await safeAbsPath(abs, allowedRoots, { mustExist: true });
     // git rev-parse 的 cwd 必须是目录；传文件路径会导致 spawn 失败误报“不在仓库”。
     const root = await gitTopLevel(path.dirname(safe));
     if (!root) throw new Error('文件不在 Git 仓库内。');
-    const repoRoot = await assertRepoAllowed(root, allowedRoots);
-    await gitRevertWorktree(repoRoot, safe);
-    const snap = await gitStatusSnapshot(repoRoot);
+    const repo = await assertRepoAllowed(root, allowedRoots);
+    await gitRevertWorktree(repo, safe);
+    const snap = await gitStatusSnapshot(repo);
     return {
       content: [{ type: 'text', text: `已撤销工作区改动：${safe}` }],
-      structuredContent: { repoRoot, abs: safe, ...snap },
+      structuredContent: { repoRoot: repo, abs: safe, ...snap },
     };
   } catch (error) {
     return { isError: true, content: [{ type: 'text', text: error?.message || String(error) }] };
