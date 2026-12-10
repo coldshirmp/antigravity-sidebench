@@ -5,6 +5,7 @@ import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 
 import { COPY, INSTALL_COMMANDS, REPO, type Lang } from './copy'
+import { CHANGELOG } from './changelog'
 import {
   GitHubMark,
   IconArrowRight,
@@ -187,7 +188,7 @@ export default function App() {
             <IconLogo className="size-5" />
             <span className="whitespace-nowrap">antigravity-sidebench</span>
             <span className="hidden rounded-full border border-line px-2 py-px font-mono text-[10px] font-normal text-mute sm:inline">
-              0.0.6
+              0.0.7
             </span>
           </a>
 
@@ -201,6 +202,9 @@ export default function App() {
               </a>
               <a className="rounded-lg px-3 py-2 text-[13.5px] text-soft transition-colors hover:bg-panel hover:text-ink" href="#keys">
                 {t.nav.keys}
+              </a>
+              <a className="hidden rounded-lg px-3 py-2 text-[13.5px] text-soft transition-colors hover:bg-panel hover:text-ink lg:inline-block" href="#changelog">
+                {t.nav.changelog}
               </a>
             </nav>
 
@@ -486,6 +490,45 @@ export default function App() {
               </div>
             ))}
           </dl>
+        </section>
+
+        <section id="changelog" className="border-t border-hair py-16 lg:py-20">
+          <Reveal className="max-w-[60ch]">
+            <p className="text-[11px] font-semibold tracking-[0.16em] text-mute uppercase">{t.changelog.eyebrow}</p>
+            <h2 className="mt-3 text-[clamp(1.55rem,1.3rem+1vw,2rem)] leading-tight font-semibold tracking-[-0.02em] text-ink">
+              {t.changelog.title}
+            </h2>
+            <p className="mt-3 max-w-[56ch] text-[15.5px] text-soft">{t.changelog.lede}</p>
+          </Reveal>
+
+          <ol className="mt-7 m-0 max-w-3xl list-none p-0">
+            {CHANGELOG.map((release, index) => (
+              <li
+                key={release.version}
+                className="border-t border-hair py-5 first:border-t-line first:pt-0 first:pb-6"
+              >
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <span className="font-mono text-[13.5px] font-semibold text-ink">v{release.version}</span>
+                  {index === 0 ? (
+                    <span className="rounded-full border border-line bg-panel px-2 py-px text-[10px] font-semibold tracking-[0.08em] text-[#2f6bff] uppercase">
+                      {t.changelog.latest}
+                    </span>
+                  ) : null}
+                  <time className="font-mono text-[11.5px] text-mute" dateTime={release.date}>
+                    {release.date}
+                  </time>
+                </div>
+                <ul className="mt-2.5 m-0 grid list-none gap-2 p-0">
+                  {(lang === 'zh' && release.zh.length ? release.zh : release.en).map((line) => (
+                    <li key={line} className="relative pl-4 text-[14px] leading-relaxed text-soft">
+                      <span aria-hidden className="absolute top-[0.72em] left-0.5 h-px w-2 bg-mute" />
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <section id="limits" className="border-t border-hair py-16 lg:py-20">

@@ -1,7 +1,7 @@
 export type Lang = 'en' | 'zh'
 
 export type Copy = {
-  nav: { features: string; install: string; keys: string; github: string; classic: string }
+  nav: { features: string; install: string; keys: string; changelog: string; github: string; classic: string }
   hero: {
     eyebrow: string
     title: string
@@ -23,6 +23,7 @@ export type Copy = {
     note: string
   }
   keys: { eyebrow: string; title: string; items: { keys: string[]; body: string }[] }
+  changelog: { eyebrow: string; title: string; lede: string; latest: string }
   limits: { eyebrow: string; title: string; items: string[] }
   footer: { docs: string; license: string; fine: string; classic: string }
   language: string
@@ -30,7 +31,7 @@ export type Copy = {
 
 export const COPY: Record<Lang, Copy> = {
   en: {
-    nav: { features: 'Features', install: 'Install', keys: 'Keys', github: 'GitHub', classic: 'Classic version' },
+    nav: { features: 'Features', install: 'Install', keys: 'Keys', changelog: 'Changelog', github: 'GitHub', classic: 'Classic version' },
     hero: {
       eyebrow: 'Antigravity plugin',
       title: 'Files, Git and a terminal, in the side panel.',
@@ -96,6 +97,12 @@ export const COPY: Record<Lang, Copy> = {
         { keys: ['Ctrl', 'S'], body: 'Save, after the hash check.' },
       ],
     },
+    changelog: {
+      eyebrow: 'Changelog',
+      title: 'Every release, in one place.',
+      lede: 'What changed in each published version, newest first.',
+      latest: 'Latest',
+    },
     limits: {
       eyebrow: 'Boundaries',
       title: 'What it touches.',
@@ -115,7 +122,7 @@ export const COPY: Record<Lang, Copy> = {
     language: '中文',
   },
   zh: {
-    nav: { features: '功能', install: '安装', keys: '快捷键', github: 'GitHub', classic: '经典版' },
+    nav: { features: '功能', install: '安装', keys: '快捷键', changelog: '更新日志', github: 'GitHub', classic: '经典版' },
     hero: {
       eyebrow: 'Antigravity 插件',
       title: '文件、Git 与终端，都在侧边栏里。',
@@ -180,6 +187,12 @@ export const COPY: Record<Lang, Copy> = {
         { keys: ['Ctrl', 'P'], body: '在当前项目里快速打开文件。' },
         { keys: ['Ctrl', 'S'], body: '校验哈希后保存。' },
       ],
+    },
+    changelog: {
+      eyebrow: '更新日志',
+      title: '每一版改了什么。',
+      lede: '按时间倒序，记录每个已发布版本的变化。',
+      latest: '最新',
     },
     limits: {
       eyebrow: '边界',

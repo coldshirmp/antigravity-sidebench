@@ -6,6 +6,8 @@ on:
     paths:
       - 'site/**'
       - 'site-app/**'
+      - 'CHANGELOG.md'
+      - 'scripts/changelog.mjs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -34,6 +36,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: site-app/package-lock.json
+
+      - name: Sync changelog data
+        run: node scripts/changelog.mjs sync
 
       - name: Install the glass site
         run: npm ci --prefix site-app

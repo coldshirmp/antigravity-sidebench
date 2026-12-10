@@ -10,7 +10,7 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 并在代码旁边保留一个 PowerShell 会话。同一套能力也以 MCP 工具暴露出来，Agent 和你使用同一个
 项目沙箱——你手动改的文件，Agent 也能读、能存。
 
-[English](README.en.md) · 简体中文 · [官网](https://coldshirmp.github.io/antigravity-sidebench/) · [玻璃版官网](https://coldshirmp.github.io/antigravity-sidebench/liquid-glass/)
+[English](README.en.md) · 简体中文 · [官网](https://coldshirmp.github.io/antigravity-sidebench/) · [玻璃版官网](https://coldshirmp.github.io/antigravity-sidebench/liquid-glass/) · [更新日志](CHANGELOG.md)
 
 ## 功能
 
@@ -113,7 +113,14 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 npm install
 npm run build   # 把 ui/ 与 src/ 打包成 dist/app.html、dist/server.mjs
 npm test        # 用临时 fixture home 跑端到端 MCP 测试
+npm run changelog  # 改完 CHANGELOG.md 后同步两个官网的数据
 ```
+
+发布新版本：
+
+1. 在 `CHANGELOG.md` 写上新版本一节（英文 + 中文），然后 `npm run changelog`
+2. 把 `package.json`、`plugin.json` 的 `version` 一起改掉
+3. 提交后打标签 `vX.Y.Z` 并推送，Release 工作流会读取 CHANGELOG 生成发布说明
 
 玻璃版官网开发：
 
@@ -135,6 +142,7 @@ antigravity-sidebench/
 ├── site/                # 官网静态页面：site/index.html，无需构建
 ├── site-app/            # 玻璃版官网源码：React 19 + Tailwind v4 + liquid-glass
 │                        # 构建到 site/liquid-glass/（生成，不提交）
+├── CHANGELOG.md         # 每个版本的中英文变更记录（发布说明与官网共用）
 ├── dist/                # 构建产物（生成，不提交）
 ├── mcp_config.json
 ├── plugin.json

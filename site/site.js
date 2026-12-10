@@ -6,6 +6,7 @@ const I18N = {
     'nav.features': 'Features',
     'nav.install': 'Install',
     'nav.keys': 'Keys',
+    'nav.changelog': 'Changelog',
     'nav.glass': 'Glass version',
     'hero.eyebrow': 'Antigravity plugin',
     'hero.title': 'Files, Git and a terminal, in the side panel.',
@@ -49,6 +50,10 @@ const I18N = {
     'keys.title': 'Two shortcuts do most of the work.',
     'keys.p': 'Quick open a file in the current project.',
     'keys.s': 'Save, after the hash check.',
+    'changelog.eyebrow': 'Changelog',
+    'changelog.title': 'Every release, in one place.',
+    'changelog.lede': 'What changed in each published version, newest first.',
+    'changelog.latest': 'Latest',
     'limits.eyebrow': 'Boundaries',
     'limits.title': 'What it touches.',
     'limits.1': 'Reads and writes run in the local MCP server; the panel never touches the filesystem directly.',
@@ -71,6 +76,7 @@ const I18N = {
     'nav.features': '功能',
     'nav.install': '安装',
     'nav.keys': '快捷键',
+    'nav.changelog': '更新日志',
     'nav.glass': '玻璃版',
     'hero.eyebrow': 'Antigravity 插件',
     'hero.title': '文件、Git 与终端，都在侧边栏里。',
@@ -114,6 +120,10 @@ const I18N = {
     'keys.title': '两个快捷键完成大部分操作。',
     'keys.p': '在当前项目里快速打开文件。',
     'keys.s': '校验哈希后保存。',
+    'changelog.eyebrow': '更新日志',
+    'changelog.title': '每一版改了什么。',
+    'changelog.lede': '按时间倒序，记录每个已发布版本的变化。',
+    'changelog.latest': '最新',
     'limits.eyebrow': '边界',
     'limits.title': '它会碰到什么。',
     'limits.1': '读写都发生在本地 MCP 服务里，面板不直接访问文件系统。',
@@ -137,6 +147,9 @@ const langToggle = document.getElementById('lang-toggle');
 const themeToggle = document.getElementById('theme-toggle');
 const themeMeta = document.getElementById('theme-color-meta');
 const THEME_ORDER = ['auto', 'light', 'dark'];
+
+/* Release data is generated from CHANGELOG.md by scripts/changelog.mjs. */
+const changelogData = Array.isArray(window.SIDEBENCH_CHANGELOG) ? window.SIDEBENCH_CHANGELOG : [];
 
 function currentPref() {
   const pref = document.documentElement.dataset.themePref;
@@ -188,6 +201,51 @@ if (darkQuery.addEventListener) {
   });
 }
 
+function renderChangelog(lang) {
+  const list = document.getElementById('changelog-list');
+  if (!list) return;
+  const dict = I18N[lang] || I18N.en;
+  list.replaceChildren();
+  for (const [index, release] of changelogData.entries()) {
+    const item = document.createElement('li');
+    item.className = 'release';
+
+    const head = document.createElement('div');
+    head.className = 'release-head';
+    const version = document.createElement('span');
+    version.className = 'release-version';
+    version.textContent = `v${release.version}`;
+    head.append(version);
+
+    if (index === 0) {
+      const latest = document.createElement('span');
+      latest.className = 'release-latest';
+      latest.textContent = dict['changelog.latest'] || 'Latest';
+      head.append(latest);
+    }
+
+    const date = document.createElement('time');
+    date.className = 'release-date';
+    date.dateTime = release.date;
+    date.textContent = release.date;
+    head.append(date);
+    item.append(head);
+
+    const notes = document.createElement('ul');
+    notes.className = 'release-notes';
+    const lines = (lang === 'zh' ? release.zh : release.en) || [];
+    for (const line of (lines.length ? lines : release.en)) {
+      const note = document.createElement('li');
+      note.textContent = line;
+      notes.append(note);
+    }
+    item.append(notes);
+    list.append(item);
+  }
+  // Generated data missing: drop the empty section instead of showing a blank list.
+  if (!changelogData.length) document.getElementById('changelog')?.remove();
+}
+
 function applyLang(lang) {
   const dict = I18N[lang] || I18N.en;
   document.documentElement.lang = lang;
@@ -195,6 +253,7 @@ function applyLang(lang) {
     const value = dict[el.getAttribute('data-i18n')];
     if (typeof value === 'string') el.textContent = value;
   }
+  renderChangelog(lang);
   if (langToggle) {
     langToggle.textContent = lang === 'zh' ? 'EN' : '中文';
     langToggle.setAttribute('aria-label', lang === 'zh' ? 'Switch to English' : '切换到中文');

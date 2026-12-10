@@ -335,6 +335,12 @@ a:hover { color: color-mix(in srgb, var(--accent) 78%, var(--ink)); }
   .site-nav > a:not(.nav-github) { display: none; }
 }
 
+/* The changelog link is the first to go: the header keeps its width budget
+   for the features, install and keys links. */
+@media (max-width: 900px) {
+  .site-nav a[href='#changelog'] { display: none; }
+}
+
 @media (max-width: 560px) {
   .brand-version { display: none; }
 }
@@ -915,6 +921,83 @@ html[lang='zh'] .limits li { font-size: 14.5px; }
   left: 2px;
   top: 0.72em;
   width: 10px;
+  height: 1px;
+  background: var(--ink-mute);
+}
+
+/* changelog */
+
+.changelog {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-width: 76ch;
+}
+
+.release {
+  padding: 22px 0;
+  border-top: 1px solid var(--line-soft);
+}
+.release:first-child {
+  padding-top: 0;
+  border-top: 1px solid var(--line);
+}
+
+.release-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.release-version {
+  font-family: var(--font-code);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.release-latest {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.release-date {
+  font-family: var(--font-code);
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+
+.release-notes {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.release-notes li {
+  position: relative;
+  padding-left: 18px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+html[lang='zh'] .release-notes li { font-size: 14px; }
+
+.release-notes li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.72em;
+  width: 8px;
   height: 1px;
   background: var(--ink-mute);
 }

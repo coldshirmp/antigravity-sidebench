@@ -10,7 +10,7 @@ small workbench: browse every project Antigravity knows about, edit files with M
 Git per folder, and keep a PowerShell session next to your code. The same capabilities are exposed as MCP
 tools, so the agent works against the same project-scoped sandbox you do.
 
-English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/antigravity-sidebench/) · [Liquid Glass version](https://coldshirmp.github.io/antigravity-sidebench/liquid-glass/)
+English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/antigravity-sidebench/) · [Liquid Glass version](https://coldshirmp.github.io/antigravity-sidebench/liquid-glass/) · [Changelog](CHANGELOG.md)
 
 ## Features
 
@@ -123,7 +123,14 @@ base64 because the host CSP blocks external resources.
 npm install
 npm run build   # bundles ui/ + src/ into dist/app.html and dist/server.mjs
 npm test        # end-to-end MCP test against a temporary fixture home
+npm run changelog  # after editing CHANGELOG.md, refresh the data both sites read
 ```
+
+Publishing a release:
+
+1. Add a section for the new version to `CHANGELOG.md` (English + 中文), then run `npm run changelog`
+2. Bump `version` in `package.json` and `plugin.json`
+3. Commit, tag `vX.Y.Z` and push — the release workflow reads the changelog and publishes those notes
 
 Working on the Liquid Glass site:
 
@@ -145,6 +152,7 @@ antigravity-sidebench/
 ├── site/                # landing page: site/index.html, no build step
 ├── site-app/            # Liquid Glass version: React 19 + Tailwind v4 + liquid-glass
 │                        # builds into site/liquid-glass/ (generated, not committed)
+├── CHANGELOG.md         # per-version notes in English and 中文 (releases + sites)
 ├── dist/                # build output (generated)
 ├── mcp_config.json
 ├── plugin.json
