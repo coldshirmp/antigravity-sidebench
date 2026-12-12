@@ -442,13 +442,23 @@ export default function App() {
             </ol>
 
             <div className="rounded-2xl border border-hair bg-panel p-5">
-              <GlassButton asChild size="md" material="tinted" className="bg-[#2f6bff] text-white" icon={<IconDownload />} iconPosition="start">
-                <a href={DOWNLOAD_URL}>{t.install.download}</a>
+              <GlassButton
+                asChild
+                size="md"
+                material="tinted"
+                className="h-auto! bg-[#2f6bff] py-2.5 text-white"
+                icon={<IconDownload />}
+                iconPosition="start"
+              >
+                <a href={DOWNLOAD_URL} className="text-left">
+                  <span className="flex flex-col items-start gap-[3px] whitespace-normal">
+                    <span className="text-sm leading-tight">{t.install.download}</span>
+                    <span className="font-mono text-[11px] leading-tight font-normal break-words text-white/85">
+                      {DOWNLOAD_FILE} · {t.install.size}
+                    </span>
+                  </span>
+                </a>
               </GlassButton>
-              <p className="mt-2.5 flex flex-col gap-0.5 font-mono text-[11.5px] text-mute">
-                <span className="break-all text-soft">{DOWNLOAD_FILE}</span>
-                <span>{t.install.size}</span>
-              </p>
               <pre className="mt-3.5 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] text-ink">
                 <code>{INSTALL_COMMANDS}</code>
               </pre>

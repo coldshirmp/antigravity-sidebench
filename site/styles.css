@@ -450,33 +450,34 @@ html[lang='zh'] .lede { font-size: 16px; }
   font-size: 13px;
 }
 
-.install-action {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
+/* The download button carries the file it fetches: label on top, name and size
+   under it, so the two are never read apart. */
+.install-button {
+  gap: 10px;
   margin: 10px 0 12px;
+  padding: 9px 16px;
+  line-height: 1.2;
+  text-align: left;
 }
 
-.install-meta {
+.install-button-text {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  max-width: 100%;
+  gap: 3px;
+  min-width: 0;
+}
+
+.install-button-meta {
+  display: block;
   font-family: var(--font-code);
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--ink-mute);
+  font-size: 11px;
+  font-weight: 400;
+  color: color-mix(in srgb, var(--accent-ink) 82%, transparent);
 }
 
-.install-file-name {
-  color: var(--ink-soft);
-  overflow-wrap: anywhere;
-}
-
-.install-file-info {
-  white-space: nowrap;
-}
+.install-button-meta .install-file-name { overflow-wrap: break-word; }
+.install-file-sep { margin: 0 4px; }
+.install-file-info { white-space: nowrap; }
 
 .meta-line {
   margin-top: 22px;
