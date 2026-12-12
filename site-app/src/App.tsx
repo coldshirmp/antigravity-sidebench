@@ -442,6 +442,16 @@ export default function App() {
             </ol>
 
             <div className="rounded-2xl border border-hair bg-panel p-4">
+              <div className="mb-3">
+                <a
+                  href={`${REPO}/releases/latest`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[13px] font-medium text-ink underline decoration-line underline-offset-4 transition-colors hover:decoration-ink"
+                >
+                  {t.install.download}
+                </a>
+              </div>
               <pre className="m-0 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] text-ink">
                 <code>{INSTALL_COMMANDS}</code>
               </pre>

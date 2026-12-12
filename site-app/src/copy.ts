@@ -19,6 +19,7 @@ export type Copy = {
     copy: string
     copying: string
     copied: string
+    download: string
     steps: { title: string; body?: string }[]
     note: string
   }
@@ -81,13 +82,17 @@ export const COPY: Record<Lang, Copy> = {
       copied: 'Copied',
       steps: [
         { title: 'Open the plugins folder', body: 'On macOS or Linux it is ~/.gemini/config/plugins.' },
-        { title: 'Clone, install and build' },
+        {
+          title: 'Download and unpack the plugin package',
+          body: 'antigravity-sidebench-<version>-plugin.zip from Releases already contains the built panel. Unpack it here so the folder is antigravity-sidebench, then install its one runtime dependency:',
+        },
         {
           title: 'Restart Antigravity',
           body: 'Open Customizations → Plugins, enable antigravity-sidebench, then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar.',
         },
       ],
-      note: 'After changing UI or server code, run npm run build again and restart the MCP server.',
+      download: 'Open the latest release',
+      note: 'The package ships the built panel, so there is no build step. Working on the source instead? The README has that path.',
     },
     keys: {
       eyebrow: 'Keys',
@@ -172,13 +177,17 @@ export const COPY: Record<Lang, Copy> = {
       copied: '已复制',
       steps: [
         { title: '打开插件目录', body: '在 macOS 或 Linux 上是 ~/.gemini/config/plugins。' },
-        { title: '克隆、安装并构建' },
+        {
+          title: '下载并解压插件包',
+          body: '从 Releases 下载 antigravity-sidebench-<version>-plugin.zip，里面已含构建好的面板。解压到这里，目录名为 antigravity-sidebench，然后安装它唯一的运行依赖：',
+        },
         {
           title: '重启 Antigravity',
           body: '打开「Customizations → Plugins」启用 antigravity-sidebench，启动 MCP 服务 antigravity-sidebench_editor，然后从侧边栏打开面板。',
         },
       ],
-      note: '改动 UI 或服务端代码后，重新执行 npm run build 并重启 MCP 服务。',
+      download: '打开最新版本',
+      note: '包里已含构建好的面板，不需要构建。要改源码，README 里有从源码安装的步骤。',
     },
     keys: {
       eyebrow: '快捷键',
@@ -216,7 +225,5 @@ export const COPY: Record<Lang, Copy> = {
 
 export const REPO = 'https://github.com/coldshirmp/antigravity-sidebench'
 
-export const INSTALL_COMMANDS = `git clone ${REPO}.git
-cd antigravity-sidebench
-npm install
-npm run build`
+export const INSTALL_COMMANDS = `cd antigravity-sidebench
+npm install --omit=dev`
