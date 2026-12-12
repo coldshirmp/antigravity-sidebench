@@ -351,6 +351,12 @@ a:hover { color: color-mix(in srgb, var(--accent) 78%, var(--ink)); }
   .site-nav .nav-github span { display: none; }
 }
 
+/* Narrowest phones: the brand and the three controls only just fit, so the
+   header tightens its gap instead of pushing a link off the edge. */
+@media (max-width: 400px) {
+  .header-inner { gap: 10px; }
+}
+
 /* -------------------------------------------------------------------- hero */
 
 .hero {
@@ -444,28 +450,32 @@ html[lang='zh'] .lede { font-size: 16px; }
   font-size: 13px;
 }
 
-.install-download {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
-  margin: 12px 0 14px;
+.install-action {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 10px 0 12px;
 }
 
-.install-file {
+.install-meta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-width: 0;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 100%;
   font-family: var(--font-code);
   font-size: 11.5px;
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--ink-mute);
 }
 
 .install-file-name {
   color: var(--ink-soft);
   overflow-wrap: anywhere;
+}
+
+.install-file-info {
+  white-space: nowrap;
 }
 
 .meta-line {
@@ -822,7 +832,7 @@ html[lang='zh'] .feature p { font-size: 13.5px; line-height: 1.75; }
   content: counter(step);
   position: absolute;
   left: 0;
-  top: 1px;
+  top: -2px;
   width: 26px;
   height: 26px;
   display: grid;
@@ -835,8 +845,8 @@ html[lang='zh'] .feature p { font-size: 13.5px; line-height: 1.75; }
 }
 
 .steps h3 { font-size: 15px; margin-bottom: 8px; }
-.steps p { font-size: 14px; color: var(--ink-soft); }
-html[lang='zh'] .steps p { font-size: 13.5px; }
+.steps p:not(.install-meta) { font-size: 14px; color: var(--ink-soft); }
+html[lang='zh'] .steps p:not(.install-meta) { font-size: 13.5px; }
 
 .cmd {
   margin-top: 10px;

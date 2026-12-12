@@ -87,6 +87,12 @@ export const IconDownload = (props: Props) => (
   </svg>
 )
 
+export const IconCheck = (props: Props) => (
+  <svg {...base} {...props}>
+    <path d="M20 6 9 17l-5-5" />
+  </svg>
+)
+
 export const IconArrowUpRight = (props: Props) => (
   <svg {...base} {...props}>
     <path d="M7 7h10v10" />

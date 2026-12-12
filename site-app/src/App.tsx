@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { GlassActionButton } from '@/components/liquid-glass/glass-action-button'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 
@@ -11,6 +10,7 @@ import {
   IconArrowRight,
   IconArrowUpRight,
   IconChevronRight,
+  IconCheck,
   IconCopy,
   IconDownload,
   IconFileCode,
@@ -170,11 +170,6 @@ export default function App() {
     document.documentElement.lang = lang === 'zh' ? 'zh' : 'en'
   }, [lang])
 
-  const copyCommands = () => {
-    if (!navigator.clipboard) return Promise.reject(new Error('clipboard unavailable'))
-    return navigator.clipboard.writeText(INSTALL_COMMANDS)
-  }
-
   return (
     <>
       <div className="backdrop" aria-hidden="true">
@@ -209,20 +204,24 @@ export default function App() {
               </a>
             </nav>
 
-            <GlassButton asChild size="sm" material="clear">
-              <a href={CLASSIC_URL}>
-                {t.nav.classic}
-                <IconArrowRight />
-              </a>
-            </GlassButton>
+            <span className="hidden sm:block">
+              <GlassButton asChild size="sm" material="clear">
+                <a href={CLASSIC_URL}>
+                  {t.nav.classic}
+                  <IconArrowRight />
+                </a>
+              </GlassButton>
+            </span>
 
-            <GlassButton asChild size="sm" material="clear">
-              <a href={REPO} target="_blank" rel="noopener noreferrer">
-                <GitHubMark className="size-4" />
-                {t.nav.github}
-                <IconArrowUpRight />
-              </a>
-            </GlassButton>
+            <span className="hidden sm:block">
+              <GlassButton asChild size="sm" material="clear">
+                <a href={REPO} target="_blank" rel="noopener noreferrer" aria-label={t.nav.github}>
+                  <GitHubMark className="size-4" />
+                  <span className="hidden sm:inline">{t.nav.github}</span>
+                  <IconArrowUpRight className="hidden shrink-0 sm:block" />
+                </a>
+              </GlassButton>
+            </span>
 
             <GlassButton
               size="sm"
@@ -428,7 +427,7 @@ export default function App() {
             <ol className="m-0 grid list-none gap-6 p-0">
               {t.install.steps.map((step, i) => (
                 <li key={step.title} className="relative pl-11">
-                  <span className="absolute top-0 left-0 grid size-7 place-items-center rounded-full border border-line font-mono text-[11px] text-soft">
+                  <span className="absolute -top-0.5 left-0 grid size-7 place-items-center rounded-full border border-line font-mono text-[11px] text-soft">
                     {i + 1}
                   </span>
                   <h3 className="text-[15px] font-semibold text-ink">{step.title}</h3>
@@ -442,39 +441,20 @@ export default function App() {
               ))}
             </ol>
 
-            <div className="rounded-2xl border border-hair bg-panel p-4">
-              <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <a
-                  href={DOWNLOAD_URL}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2f6bff] px-3.5 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#2657d6]"
-                >
-                  <IconDownload className="size-[14px]" />
-                  {t.install.download}
-                </a>
-                <span className="flex min-w-0 flex-col gap-px font-mono text-[11.5px] leading-relaxed text-mute">
-                  <span className="truncate text-soft">{DOWNLOAD_FILE}</span>
-                  <span>{t.install.size}</span>
-                </span>
-              </div>
-              <pre className="m-0 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] text-ink">
+            <div className="rounded-2xl border border-hair bg-panel p-5">
+              <GlassButton asChild size="md" material="tinted" className="bg-[#2f6bff] text-white" icon={<IconDownload />} iconPosition="start">
+                <a href={DOWNLOAD_URL}>{t.install.download}</a>
+              </GlassButton>
+              <p className="mt-2.5 flex flex-col gap-0.5 font-mono text-[11.5px] text-mute">
+                <span className="break-all text-soft">{DOWNLOAD_FILE}</span>
+                <span>{t.install.size}</span>
+              </p>
+              <pre className="mt-3.5 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] text-ink">
                 <code>{INSTALL_COMMANDS}</code>
               </pre>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <GlassActionButton
-                  size="md"
-                  material="tinted"
-                  className="bg-[#2f6bff] text-white"
-                  icon={<IconCopy />}
-                  pendingLabel={t.install.copying}
-                  successLabel={t.install.copied}
-                  errorLabel={lang === 'zh' ? '复制失败' : 'Copy failed'}
-                  resetAfter={2200}
-                  onAction={copyCommands}
-                >
-                  {t.install.copy}
-                </GlassActionButton>
+              <div className="mt-3">
+                <CopyCommands idle={t.install.copy} done={t.install.copied} failed={lang === 'zh' ? '复制失败' : 'Copy failed'} />
               </div>
-              <p className="mt-3 text-[12.5px] text-mute">{t.install.note}</p>
             </div>
           </div>
         </section>
@@ -609,6 +589,44 @@ export default function App() {
           <p className="m-0 basis-full max-w-[82ch] leading-relaxed">{t.footer.fine}</p>
         </div>
       </footer>
+    </>
+  )
+}
+
+// A copy button in the install card: the label says whether the commands reached the clipboard.
+function CopyCommands({ idle, done, failed }: { idle: string; done: string; failed: string }) {
+  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')
+
+  useEffect(() => {
+    if (state === 'idle') return
+    const id = setTimeout(() => setState('idle'), 2200)
+    return () => clearTimeout(id)
+  }, [state])
+
+  const run = async () => {
+    try {
+      if (!navigator.clipboard) throw new Error('clipboard unavailable')
+      await navigator.clipboard.writeText(INSTALL_COMMANDS)
+      setState('done')
+    } catch {
+      setState('failed')
+    }
+  }
+
+  return (
+    <>
+      <GlassButton
+        size="sm"
+        material="clear"
+        iconPosition="start"
+        icon={state === 'done' ? <IconCheck /> : <IconCopy />}
+        onClick={run}
+      >
+        {state === 'done' ? done : state === 'failed' ? failed : idle}
+      </GlassButton>
+      <span role="status" className="sr-only">
+        {state === 'done' ? done : state === 'failed' ? failed : ''}
+      </span>
     </>
   )
 }

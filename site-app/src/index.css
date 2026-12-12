@@ -117,6 +117,10 @@ html {
 
 body {
   margin: 0;
+  /* Decorative glows bleed past the column on narrow screens; clip them
+     instead of letting the page scroll sideways. `clip` keeps the sticky
+     header working, which `hidden` would not. */
+  overflow-x: clip;
   background: var(--page-bg);
   color: var(--ink);
   font-family: var(--font-sans);

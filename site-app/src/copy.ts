@@ -19,12 +19,10 @@ export type Copy = {
     title: string
     lede: string
     copy: string
-    copying: string
     copied: string
     download: string
     size: string
     steps: { title: string; body?: string }[]
-    note: string
   }
   keys: { eyebrow: string; title: string; items: { keys: string[]; body: string }[] }
   changelog: { eyebrow: string; title: string; lede: string; latest: string }
@@ -81,13 +79,12 @@ export const COPY: Record<Lang, Copy> = {
       title: 'Three steps, about a minute.',
       lede: 'Node.js 20 or newer and PowerShell 7 on your PATH. Git, for the source-control features.',
       copy: 'Copy install commands',
-      copying: 'Copying',
       copied: 'Copied',
       steps: [
         { title: 'Open the plugins folder', body: 'On macOS or Linux it is ~/.gemini/config/plugins.' },
         {
-          title: 'Download the latest build',
-          body: 'The package already contains the built panel. Unpack it into the plugins folder so the folder is antigravity-sidebench, then install its one runtime dependency:',
+          title: 'Download and install',
+          body: 'The package already contains the built panel, so nothing compiles here. Unzip it into the plugins folder, then run these two commands:',
         },
         {
           title: 'Restart Antigravity',
@@ -95,8 +92,7 @@ export const COPY: Record<Lang, Copy> = {
         },
       ],
       download: 'Download the latest version',
-      size: '3.7 MB · panel included',
-      note: 'The panel is prebuilt, so nothing compiles here: unzip, install the one runtime dependency, restart.',
+      size: '3.7 MB',
     },
     keys: {
       eyebrow: 'Keys',
@@ -175,15 +171,14 @@ export const COPY: Record<Lang, Copy> = {
     install: {
       eyebrow: '安装',
       title: '三步，大约一分钟。',
-      lede: '需要 Node.js 20 以上、PATH 中的 PowerShell 7；要用源代码管理还需要 Git。',
+      lede: '需要 Node.js 20 以上、PATH 中的 PowerShell 7；使用源码管理功能时还需 Git。',
       copy: '复制安装命令',
-      copying: '正在复制',
       copied: '已复制',
       steps: [
         { title: '打开插件目录', body: '在 macOS 或 Linux 上是 ~/.gemini/config/plugins。' },
         {
-          title: '下载最新版本',
-          body: '包里已含构建好的面板。解压到插件目录，目录名为 antigravity-sidebench，然后安装它唯一的运行依赖：',
+          title: '下载并安装',
+          body: '压缩包已含构建好的面板，无需在本机编译。解压到插件目录后，执行这两条命令：',
         },
         {
           title: '重启 Antigravity',
@@ -191,8 +186,7 @@ export const COPY: Record<Lang, Copy> = {
         },
       ],
       download: '下载最新版本',
-      size: '3.7 MB · 已含构建好的面板',
-      note: '包里的面板是预构建的，本机不需要编译：解压、装一个运行依赖、重启即可。',
+      size: '3.7 MB',
     },
     keys: {
       eyebrow: '快捷键',
