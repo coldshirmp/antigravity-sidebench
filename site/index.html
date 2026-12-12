@@ -250,37 +250,48 @@
   <section class="section wrap" id="install">
     <div class="section-head">
       <p class="eyebrow" data-i18n="install.eyebrow">Install</p>
-      <h2 data-i18n="install.title">Three steps, about a minute.</h2>
+      <h2 data-i18n="install.title">Four steps, about two minutes.</h2>
       <p class="section-lede" data-i18n="install.lede">Node.js 20 or newer and PowerShell 7 on your PATH. Git, for the source-control features.</p>
     </div>
 
     <div class="install-grid">
       <ol class="steps">
         <li>
-          <h3 data-i18n="install.s1.title">Open the plugins folder</h3>
-          <div class="cmd">
-            <code>cd $env:USERPROFILE\.gemini\config\plugins</code>
-          </div>
-          <p class="note" data-i18n="install.s1.note">On macOS or Linux it is ~/.gemini/config/plugins.</p>
-        </li>
-        <li>
-          <h3 data-i18n="install.s2.title">Download and install</h3>
+          <h3 data-i18n="install.s1.title">Download the package</h3>
+          <p data-i18n="install.s1.body">The panel inside is already built, so there is nothing to compile on your machine and no source archive to fetch.</p>
           <a class="button button-primary install-button" href="https://github.com/coldshirmp/antigravity-sidebench/releases/download/v0.1.3/antigravity-sidebench-0.1.3-plugin.zip">
             <svg class="ic ic-sm" aria-hidden="true"><use href="#i-download"/></svg>
             <span class="install-button-text">
-              <span data-i18n="install.s2.download">Download the latest version</span>
+              <span data-i18n="install.s1.download">Download the latest version</span>
               <span class="install-button-meta">
                 <span class="install-file-name">antigravity-sidebench-0.1.3-plugin.zip</span>
                 <span class="install-file-sep" aria-hidden="true">·</span>
-                <span class="install-file-info" data-i18n="install.s2.size">3.7 MB</span>
+                <span class="install-file-info" data-i18n="install.s1.size">3.7 MB</span>
               </span>
             </span>
           </a>
-          <p data-i18n="install.s2.body">The package already contains the built panel, so nothing compiles here. Unzip it into this folder, then run these two commands:</p>
+        </li>
+        <li>
+          <h3 data-i18n="install.s2.title">Unzip into the plugins folder</h3>
+          <p data-i18n="install.s2.body">The archive already carries the plugin folder, so unzipping here puts it in place. If the file landed somewhere else, change the path in the second line.</p>
           <div class="cmd-holder">
-            <pre class="cmd cmd-block" id="install-script"><code>cd antigravity-sidebench
+            <pre class="cmd cmd-block" id="install-unzip"><code>cd $HOME\.gemini\config\plugins
+Expand-Archive "$HOME\Downloads\antigravity-sidebench-0.1.3-plugin.zip" .</code></pre>
+            <button class="copy-icon" type="button" data-copy-target="install-unzip">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+              <span class="sr-only" data-i18n="copy.action">Copy the install commands</span>
+            </button>
+            <span class="sr-only" role="status" data-copy-status></span>
+          </div>
+          <p class="note" data-i18n="install.s2.note">On macOS or Linux the plugins folder is ~/.gemini/config/plugins — unzip it there instead.</p>
+        </li>
+        <li>
+          <h3 data-i18n="install.s3.title">Install the runtime dependency</h3>
+          <p data-i18n="install.s3.body">Only the native dependency the terminal needs, about 8 MB. No build toolchain, no editor or site sources.</p>
+          <div class="cmd-holder">
+            <pre class="cmd cmd-block" id="install-deps"><code>cd antigravity-sidebench
 npm install --omit=dev</code></pre>
-            <button class="copy-icon" type="button" data-copy-target="install-script">
+            <button class="copy-icon" type="button" data-copy-target="install-deps">
               <svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg>
               <span class="sr-only" data-i18n="copy.action">Copy the install commands</span>
             </button>
@@ -288,8 +299,9 @@ npm install --omit=dev</code></pre>
           </div>
         </li>
         <li>
-          <h3 data-i18n="install.s3.title">Restart Antigravity</h3>
-          <p data-i18n="install.s3.body">Open Customizations → Plugins, enable antigravity-sidebench, then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar.</p>
+          <h3 data-i18n="install.s4.title">Restart and enable</h3>
+          <p data-i18n="install.s4.body">Restart Antigravity, open Customizations → Plugins and enable antigravity-sidebench.</p>
+          <p class="note" data-i18n="install.s4.note">Then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar, or let the agent call open_editor.</p>
         </li>
       </ol>
     </div>

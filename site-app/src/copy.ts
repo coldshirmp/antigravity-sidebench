@@ -22,7 +22,10 @@ export type Copy = {
     copied: string
     download: string
     size: string
-    steps: { title: string; body?: string }[]
+    s1: { title: string; body: string }
+    s2: { title: string; body: string; note: string }
+    s3: { title: string; body: string }
+    s4: { title: string; body: string; note: string }
   }
   keys: { eyebrow: string; title: string; items: { keys: string[]; body: string }[] }
   changelog: { eyebrow: string; title: string; lede: string; latest: string }
@@ -76,23 +79,30 @@ export const COPY: Record<Lang, Copy> = {
     },
     install: {
       eyebrow: 'Install',
-      title: 'Three steps, about a minute.',
+      title: 'Four steps, about two minutes.',
       lede: 'Node.js 20 or newer and PowerShell 7 on your PATH. Git, for the source-control features.',
       copy: 'Copy install commands',
       copied: 'Copied',
-      steps: [
-        { title: 'Open the plugins folder', body: 'On macOS or Linux it is ~/.gemini/config/plugins.' },
-        {
-          title: 'Download and install',
-          body: 'The package already contains the built panel, so nothing compiles here. Unzip it into the plugins folder, then run these two commands:',
-        },
-        {
-          title: 'Restart Antigravity',
-          body: 'Open Customizations → Plugins, enable antigravity-sidebench, then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar.',
-        },
-      ],
       download: 'Download the latest version',
       size: '3.7 MB',
+      s1: {
+        title: 'Download the package',
+        body: 'The panel inside is already built, so there is nothing to compile on your machine and no source archive to fetch.',
+      },
+      s2: {
+        title: 'Unzip into the plugins folder',
+        body: 'The archive already carries the plugin folder, so unzipping here puts it in place. If the file landed somewhere else, change the path in the second line.',
+        note: 'On macOS or Linux the plugins folder is ~/.gemini/config/plugins — unzip it there instead.',
+      },
+      s3: {
+        title: 'Install the runtime dependency',
+        body: 'Only the native dependency the terminal needs, about 8 MB. No build toolchain, no editor or site sources.',
+      },
+      s4: {
+        title: 'Restart and enable',
+        body: 'Restart Antigravity, open Customizations → Plugins and enable antigravity-sidebench.',
+        note: 'Then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar, or let the agent call open_editor.',
+      },
     },
     keys: {
       eyebrow: 'Keys',
@@ -170,23 +180,30 @@ export const COPY: Record<Lang, Copy> = {
     },
     install: {
       eyebrow: '安装',
-      title: '三步，大约一分钟。',
+      title: '四步，大约两分钟。',
       lede: '需要 Node.js 20 以上、PATH 中的 PowerShell 7；使用源码管理功能时还需 Git。',
       copy: '复制安装命令',
       copied: '已复制',
-      steps: [
-        { title: '打开插件目录', body: '在 macOS 或 Linux 上是 ~/.gemini/config/plugins。' },
-        {
-          title: '下载并安装',
-          body: '压缩包已含构建好的面板，无需在本机编译。解压到插件目录后，执行这两条命令：',
-        },
-        {
-          title: '重启 Antigravity',
-          body: '打开「Customizations → Plugins」启用 antigravity-sidebench，启动 MCP 服务 antigravity-sidebench_editor，然后从侧边栏打开面板。',
-        },
-      ],
       download: '下载最新版本',
       size: '3.7 MB',
+      s1: {
+        title: '下载插件包',
+        body: '包里的面板已经构建好，不需要在本机编译，也不需要下载源码。',
+      },
+      s2: {
+        title: '解压到插件目录',
+        body: '包内已经带着插件目录这一层，解压到这里就位。压缩包不在「下载」目录时，把第二行里的路径换成实际位置。',
+        note: 'macOS 或 Linux：插件目录是 ~/.gemini/config/plugins，用 unzip 解压到那里即可。',
+      },
+      s3: {
+        title: '安装运行依赖',
+        body: '只装终端用到的原生依赖，约 8 MB，不需要构建工具链，也不需要编辑器或官网的源码。',
+      },
+      s4: {
+        title: '重启并启用',
+        body: '重启 Antigravity，打开「Customizations → Plugins」启用 antigravity-sidebench。',
+        note: '再启动 MCP 服务器 antigravity-sidebench_editor，从侧栏打开面板；也可以让 Agent 调用 open_editor。',
+      },
     },
     keys: {
       eyebrow: '快捷键',
@@ -224,10 +241,14 @@ export const COPY: Record<Lang, Copy> = {
 
 export const REPO = 'https://github.com/coldshirmp/antigravity-sidebench'
 
+export const DOWNLOAD_FILE = `antigravity-sidebench-${CHANGELOG[0].version}-plugin.zip`
+
+/** Same two steps the README prints, against the file the browser just downloaded. */
+export const UNZIP_COMMANDS = `cd $HOME\\.gemini\\config\\plugins
+Expand-Archive "$HOME\\Downloads\\${DOWNLOAD_FILE}" .`
+
 export const INSTALL_COMMANDS = `cd antigravity-sidebench
 npm install --omit=dev`
-
-export const DOWNLOAD_FILE = `antigravity-sidebench-${CHANGELOG[0].version}-plugin.zip`
 
 /** One package per release, so the link names the version it belongs to. */
 export const DOWNLOAD_URL = `${REPO}/releases/download/v${CHANGELOG[0].version}/${DOWNLOAD_FILE}`

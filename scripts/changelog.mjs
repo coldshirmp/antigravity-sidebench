@@ -123,7 +123,7 @@ async function sync() {
   const linkPattern = /https:\/\/github\.com\/coldshirmp\/antigravity-sidebench\/releases\/(?:latest\/download\/|download\/v[^/]+\/)antigravity-sidebench[^"\s]*?-plugin\.zip/g;
   const namePattern = /(class="install-file-name">)antigravity-sidebench[^<]*-plugin\.zip/;
   const labelPattern = /\[antigravity-sidebench[^\]]*-plugin\.zip\]/g;
-  const archivePattern = /(Expand-Archive |unzip )antigravity-sidebench[^\s]*?-plugin\.zip/g;
+  const archivePattern = /(Expand-Archive\s+(?:"[^"]*[\\/])?|unzip\s+(?:\S*[\\/])?)antigravity-sidebench[^\s"]*-plugin\.zip/g;
 
   /** A release ships one package, so every link has to name that version. */
   async function retargetDownload(relPath) {

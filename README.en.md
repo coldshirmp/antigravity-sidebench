@@ -52,13 +52,13 @@ English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/a
 2. Unzip it into your Antigravity plugins directory (the archive already contains the `antigravity-sidebench/` folder):
 
    ```powershell
-   cd $env:USERPROFILE\.gemini\config\plugins
-   Expand-Archive antigravity-sidebench-0.1.3-plugin.zip -DestinationPath .
+   cd $HOME\.gemini\config\plugins
+   Expand-Archive "$HOME\Downloads\antigravity-sidebench-0.1.3-plugin.zip" .
    cd antigravity-sidebench
    npm install --omit=dev
    ```
 
-   On macOS/Linux unzip it with `unzip`; the plugins directory is `~/.gemini/config/plugins`.
+   On macOS/Linux unzip it with `unzip`; the plugins directory is `~/.gemini/config/plugins`. If the file landed somewhere else, change the path on the `Expand-Archive` line.
    `--omit=dev` installs only the native terminal binding (about 8 MB) — no build step and no site or editor sources.
 
 3. Restart Antigravity, open **Customizations → Plugins**, and enable **antigravity-sidebench**.

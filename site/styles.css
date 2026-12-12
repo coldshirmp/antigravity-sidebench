@@ -849,6 +849,7 @@ html[lang='zh'] .feature p { font-size: 13.5px; line-height: 1.75; }
 .steps p:not(.install-meta) { font-size: 14px; color: var(--ink-soft); }
 html[lang='zh'] .steps p:not(.install-meta) { font-size: 13.5px; }
 
+
 .cmd {
   margin-top: 10px;
   max-width: 100%;

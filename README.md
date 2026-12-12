@@ -51,13 +51,14 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 2. 解压到 Antigravity 插件目录（压缩包内已包含 `antigravity-sidebench/` 这一层）：
 
    ```powershell
-   cd $env:USERPROFILE\.gemini\config\plugins
-   Expand-Archive antigravity-sidebench-0.1.3-plugin.zip -DestinationPath .
+   cd $HOME\.gemini\config\plugins
+   Expand-Archive "$HOME\Downloads\antigravity-sidebench-0.1.3-plugin.zip" .
    cd antigravity-sidebench
    npm install --omit=dev
    ```
 
-   macOS/Linux 用 `unzip` 解压，插件目录是 `~/.gemini/config/plugins`。
+   macOS/Linux 用 `unzip` 解压，插件目录是 `~/.gemini/config/plugins`。压缩包不在「下载」目录时，
+   把 `Expand-Archive` 那一行的路径换成实际位置。
    `--omit=dev` 只装终端用的原生依赖（约 8 MB），不需要构建，也不需要官网和编辑器源码。
 
 3. 重启 Antigravity，打开 **Customizations → Plugins**，启用 **antigravity-sidebench**。

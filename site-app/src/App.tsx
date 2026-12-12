@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 
-import { COPY, DOWNLOAD_FILE, DOWNLOAD_URL, INSTALL_COMMANDS, REPO, type Lang } from './copy'
+import { COPY, DOWNLOAD_FILE, DOWNLOAD_URL, INSTALL_COMMANDS, REPO, UNZIP_COMMANDS, type Lang } from './copy'
 import { CHANGELOG } from './changelog'
 import {
   GitHubMark,
@@ -423,49 +423,83 @@ export default function App() {
             <p className="mt-3 max-w-[56ch] text-[15.5px] text-soft">{t.install.lede}</p>
           </Reveal>
 
-          <div className="mt-9 grid max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-10">
-            <ol className="m-0 grid list-none gap-6 p-0">
-              {t.install.steps.map((step, i) => (
-                <li key={step.title} className="relative pl-11">
-                  <span className="absolute -top-0.5 left-0 grid size-7 place-items-center rounded-full border border-line font-mono text-[11px] text-soft">
-                    {i + 1}
-                  </span>
-                  <h3 className="text-[15px] font-semibold text-ink">{step.title}</h3>
-                  {step.body ? <p className="mt-1.5 text-[13.5px] leading-relaxed text-soft">{step.body}</p> : null}
-                  {i === 0 ? (
-                    <code className="mt-2.5 block overflow-x-auto rounded-lg border border-hair bg-panel px-3 py-2 font-mono text-[12px] text-ink">
-                      cd $env:USERPROFILE\.gemini\config\plugins
-                    </code>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
+          <div className="mt-9 max-w-3xl">
+            <ol className="m-0 grid list-none gap-7 p-0">
+              <li className="relative pl-11">
+                <span className="absolute -top-0.5 left-0 grid size-7 place-items-center rounded-full border border-line font-mono text-[11px] text-soft">
+                  1
+                </span>
+                <h3 className="text-[15px] font-semibold text-ink">{t.install.s1.title}</h3>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-soft">{t.install.s1.body}</p>
+                <div className="mt-3">
+                  <GlassButton
+                    asChild
+                    size="md"
+                    material="tinted"
+                    className="h-auto! bg-[#2f6bff] py-2.5 text-white"
+                    icon={<IconDownload />}
+                    iconPosition="start"
+                  >
+                    <a href={DOWNLOAD_URL} className="text-left">
+                      <span className="flex flex-col items-start gap-[3px] whitespace-normal">
+                        <span className="text-sm leading-tight">{t.install.download}</span>
+                        <span className="font-mono text-[11px] leading-tight font-normal break-words text-white/85">
+                          {DOWNLOAD_FILE} · {t.install.size}
+                        </span>
+                      </span>
+                    </a>
+                  </GlassButton>
+                </div>
+              </li>
 
-            <div className="rounded-2xl border border-hair bg-panel p-5">
-              <GlassButton
-                asChild
-                size="md"
-                material="tinted"
-                className="h-auto! bg-[#2f6bff] py-2.5 text-white"
-                icon={<IconDownload />}
-                iconPosition="start"
-              >
-                <a href={DOWNLOAD_URL} className="text-left">
-                  <span className="flex flex-col items-start gap-[3px] whitespace-normal">
-                    <span className="text-sm leading-tight">{t.install.download}</span>
-                    <span className="font-mono text-[11px] leading-tight font-normal break-words text-white/85">
-                      {DOWNLOAD_FILE} · {t.install.size}
-                    </span>
-                  </span>
-                </a>
-              </GlassButton>
-              <pre className="mt-3.5 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] text-ink">
-                <code>{INSTALL_COMMANDS}</code>
-              </pre>
-              <div className="mt-3">
-                <CopyCommands idle={t.install.copy} done={t.install.copied} failed={lang === 'zh' ? '复制失败' : 'Copy failed'} />
-              </div>
-            </div>
+              <li className="relative pl-11">
+                <span className="absolute -top-0.5 left-0 grid size-7 place-items-center rounded-full border border-line font-mono text-[11px] text-soft">
+                  2
+                </span>
+                <h3 className="text-[15px] font-semibold text-ink">{t.install.s2.title}</h3>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-soft">{t.install.s2.body}</p>
+                <pre className="mt-3 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] whitespace-pre-wrap break-words text-ink">
+                  <code>{UNZIP_COMMANDS}</code>
+                </pre>
+                <div className="mt-2.5">
+                  <CopyCommands
+                    text={UNZIP_COMMANDS}
+                    idle={t.install.copy}
+                    done={t.install.copied}
+                    failed={lang === 'zh' ? '复制失败' : 'Copy failed'}
+                  />
+                </div>
+                <p className="mt-2 text-[12.5px] leading-relaxed text-mute">{t.install.s2.note}</p>
+              </li>
+
+              <li className="relative pl-11">
+                <span className="absolute -top-0.5 left-0 grid size-7 place-items-center rounded-full border border-line font-mono text-[11px] text-soft">
+                  3
+                </span>
+                <h3 className="text-[15px] font-semibold text-ink">{t.install.s3.title}</h3>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-soft">{t.install.s3.body}</p>
+                <pre className="mt-3 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] whitespace-pre-wrap break-words text-ink">
+                  <code>{INSTALL_COMMANDS}</code>
+                </pre>
+                <div className="mt-2.5">
+                  <CopyCommands
+                    text={INSTALL_COMMANDS}
+                    idle={t.install.copy}
+                    done={t.install.copied}
+                    failed={lang === 'zh' ? '复制失败' : 'Copy failed'}
+                  />
+                </div>
+              </li>
+
+              <li className="relative pl-11">
+                <span className="absolute -top-0.5 left-0 grid size-7 place-items-center rounded-full border border-line font-mono text-[11px] text-soft">
+                  4
+                </span>
+                <h3 className="text-[15px] font-semibold text-ink">{t.install.s4.title}</h3>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-soft">{t.install.s4.body}</p>
+                <p className="mt-2 text-[12.5px] leading-relaxed text-mute">{t.install.s4.note}</p>
+              </li>
+            </ol>
           </div>
         </section>
 
@@ -603,8 +637,8 @@ export default function App() {
   )
 }
 
-// A copy button in the install card: the label says whether the commands reached the clipboard.
-function CopyCommands({ idle, done, failed }: { idle: string; done: string; failed: string }) {
+// A copy button under a command block: the label says whether the text reached the clipboard.
+function CopyCommands({ text, idle, done, failed }: { text: string; idle: string; done: string; failed: string }) {
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')
 
   useEffect(() => {
@@ -616,7 +650,7 @@ function CopyCommands({ idle, done, failed }: { idle: string; done: string; fail
   const run = async () => {
     try {
       if (!navigator.clipboard) throw new Error('clipboard unavailable')
-      await navigator.clipboard.writeText(INSTALL_COMMANDS)
+      await navigator.clipboard.writeText(text)
       setState('done')
     } catch {
       setState('failed')
