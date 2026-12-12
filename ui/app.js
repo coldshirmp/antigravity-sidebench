@@ -7,7 +7,8 @@ import {
 import './monaco-environment.js';
 import { createCodeEditor, preloadEditorFont, refreshMonacoAppearance, setDiagReporter } from './monaco-setup.js';
 import { renderFileDiff2Html, renderFileDiffBody } from './diff2html-view.js';
-import { hydrateIcons, icon, iconEl, fileIconName } from './icons.js';
+import { hydrateIcons, icon, iconEl } from './icons.js';
+import { dirIconEl, fileIconEl, setIconContrast, setIconSet } from './file-icons.js';
 import { renderMarkdown, isMarkdownLink, resolveRelative } from './markdown-view.js';
 import { createTerminalManager } from './terminal-ui.js';
 import {
@@ -17,6 +18,7 @@ import {
 import {
   applyAppearance,
   bindSettingsStorage,
+  getSettings,
   hydrateSettings,
   initSettingsPanel,
   noteHostTheme,
@@ -57,6 +59,7 @@ const el = {
   save: $('save'),
   newFile: $('newFile'),
   newFileBar: $('newFileBar'),
+  newFileIcon: $('newFileIcon'),
   newFileTarget: $('newFileTarget'),
   newFilePath: $('newFilePath'),
   newFileCreate: $('newFileCreate'),
@@ -120,7 +123,7 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'antigravity-sidebench', version: '0.0.9' }, {});
+const app = new App({ name: 'antigravity-sidebench', version: '0.1.0' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
@@ -2177,7 +2180,7 @@ function renderFileTabs() {
 
     const kind = document.createElement('span');
     kind.className = 'file-tab-kind';
-    kind.append(iconEl(fileIconName(basename(rec.abs))));
+    kind.append(fileIconEl(basename(rec.abs)));
 
     const name = document.createElement('span');
     name.className = 'file-tab-name';
@@ -2550,11 +2553,11 @@ function makeRow({ abs, type, label, depth, isExpanded, onClick, onOpenFilePinne
 
   const kind = document.createElement('span');
   kind.className = 'kind';
-  kind.append(iconEl(
+  kind.append(
     type === 'directory'
-      ? (isExpanded ? 'folder-open' : (isRoot ? 'folder-git-2' : 'folder'))
-      : fileIconName(label),
-  ));
+      ? dirIconEl(label, isExpanded, isRoot)
+      : fileIconEl(label),
+  );
 
   const name = document.createElement('span');
   name.className = 'name';
@@ -3577,7 +3580,7 @@ function renderQuickOpen() {
 
       const kind = document.createElement('span');
       kind.className = 'quick-open-kind';
-      kind.append(iconEl(fileIconName(entry.label)));
+      kind.append(fileIconEl(entry.label));
 
       const name = document.createElement('span');
       name.className = 'quick-open-name';
@@ -4011,9 +4014,7 @@ function openTreeCreateBar(kind) {
   el.newFileBar.classList.remove('hidden');
   el.newFileBar.dataset.kind = kind;
   el.newFileBar.dataset.parent = parent;
-  const iconName = kind === 'dir' ? 'folder' : 'file-plus';
-  const iconSlot = el.newFileBar.querySelector('.ic-slot');
-  if (iconSlot) iconSlot.setAttribute('data-icon', iconName);
+  el.newFileIcon?.replaceChildren(iconEl(kind === 'dir' ? 'folder' : 'file-plus'));
   el.newFileTarget.textContent = `位置：${basename(parent)}`;
   el.newFileTarget.title = parent;
   el.newFilePath.value = kind === 'dir' ? 'new-folder' : 'new-file.txt';
@@ -4084,6 +4085,20 @@ async function createFile() {
 }
 /* ------------------------------------------------------------------ host */
 
+/** Repaint the surfaces that show file / folder glyphs. */
+function renderIconSurfaces() {
+  renderTree();
+  renderFileTabs();
+  if (state.quickOpenReady && !el.quickOpen.classList.contains('hidden')) renderQuickOpen();
+}
+
+/** Apply the saved icon settings, then repaint. */
+function refreshFileGlyphs() {
+  setIconSet(getSettings().iconTheme);
+  setIconContrast(getSettings().iconContrast);
+  renderIconSurfaces();
+}
+
 function syncAppearance(ctx) {
   if (!ctx) return;
   try {
@@ -4112,6 +4127,7 @@ function syncAppearance(ctx) {
   // diff2html 的配色跟随当前主题重绘。
   applyDiffDisplayOptions();
   termManager?.applyTheme();
+  refreshFileGlyphs();
 }
 
 app.onhostcontextchanged = (ctx) => syncAppearance(ctx);
@@ -4140,6 +4156,7 @@ async function boot() {
   hydrateIcons();
   applyStoredSidebarWidths();
   applyAppearance();
+  refreshFileGlyphs();
   bindSettingsStorage({
     load: async () => (await callTool('settings_load'))?.settings ?? null,
     save: (settings) => callTool('settings_save', { settings }),
@@ -4150,9 +4167,16 @@ async function boot() {
       applyDiffDisplayOptions();
       termManager?.applyTheme();
       termManager?.onWindowResize?.();
+      refreshFileGlyphs();
     },
     onPersistResult: (persisted) => {
       toast(persisted ? '设置已应用' : '设置已应用，但未能保存到磁盘');
+    },
+    // 设置面板里拖动对比度或切换图标主题时先即时预览，取消则恢复。
+    onPreviewIcons: (theme, contrast) => {
+      setIconSet(theme);
+      setIconContrast(contrast);
+      renderIconSurfaces();
     },
     getTerminalInfo: () => termManager?.getFontInfo?.(),
   });

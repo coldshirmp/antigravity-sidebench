@@ -10,6 +10,7 @@
  */
 
 import { icon } from './icons.js';
+import { ICON_SET_IDS } from './icon-sets.js';
 
 const STORAGE_KEY = ['sidebench', 'settings', 'v1'].join('.');
 
@@ -41,6 +42,8 @@ export const DEFAULTS = {
   codeFontSize: null, // null = follow UI size
   density: 'standard', // compact | standard | comfortable
   theme: 'follow', // follow | light | dark
+  iconTheme: 'material', // one of ICON_SET_IDS
+  iconContrast: 3.2, // light-mode tint target, contrast against white
   editor: {
     wordWrap: false,
     minimap: false,
@@ -159,6 +162,7 @@ let lastHostTheme = '';
 let probeEl = null;
 let storageBridge = null;
 let persistReporter = null;
+let iconPreviewHandler = null;
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -178,6 +182,11 @@ function normalize(raw) {
   base.codeFontSize = raw.codeFontSize == null ? null : clamp(raw.codeFontSize, LIMITS.codeFontSize);
   if (['compact', 'standard', 'comfortable'].includes(raw.density)) base.density = raw.density;
   if (['follow', 'light', 'dark'].includes(raw.theme)) base.theme = raw.theme;
+  if (ICON_SET_IDS.includes(raw.iconTheme)) base.iconTheme = raw.iconTheme;
+  const iconContrast = Number(raw.iconContrast);
+  if (Number.isFinite(iconContrast)) {
+    base.iconContrast = Math.min(5.5, Math.max(1.4, Math.round(iconContrast * 10) / 10));
+  }
   const ed = raw.editor || {};
   base.editor.wordWrap = ed.wordWrap === true;
   base.editor.minimap = ed.minimap === true;
@@ -462,6 +471,11 @@ function syncControls() {
   for (const btn of els.themeGroup.querySelectorAll('button')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.value === s.theme));
   }
+  for (const btn of els.iconThemeGroup.querySelectorAll('button')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.value === s.iconTheme));
+  }
+  els.iconContrast.value = String(s.iconContrast);
+  if (els.iconContrastValue) els.iconContrastValue.textContent = `${s.iconContrast.toFixed(1)}:1`;
   for (const btn of els.terminalThemeGroup.querySelectorAll('button')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.value === s.terminal.theme));
   }
@@ -493,6 +507,9 @@ function cacheEls() {
   els.terminalFontSizeValue = byId('setTerminalFontSizeValue');
   els.densityGroup = byId('setDensity');
   els.themeGroup = byId('setTheme');
+  els.iconThemeGroup = byId('setIconTheme');
+  els.iconContrast = byId('setIconContrast');
+  els.iconContrastValue = byId('setIconContrastValue');
   els.terminalThemeGroup = byId('setTerminalTheme');
   els.tabSizeGroup = byId('setTabSize');
   els.wordWrap = byId('setWordWrap');
@@ -551,6 +568,15 @@ function bindControls() {
   });
   segBind(els.themeGroup, (value) => {
     draft.theme = value;
+  });
+  segBind(els.iconThemeGroup, (value) => {
+    draft.iconTheme = value;
+    iconPreviewHandler?.(draft.iconTheme, draft.iconContrast);
+  });
+  els.iconContrast.addEventListener('input', () => {
+    draft.iconContrast = Math.min(5.5, Math.max(1.4, Math.round(Number(els.iconContrast.value) * 10) / 10));
+    syncControls();
+    iconPreviewHandler?.(draft.iconTheme, draft.iconContrast);
   });
   segBind(els.terminalThemeGroup, (value) => {
     draft.terminal.theme = value;
@@ -619,13 +645,19 @@ export function openSettings() {
 export function closeSettings(applied) {
   openFlag = false;
   els.overlay?.classList.add('hidden');
-  if (!applied) draft = null;
+  if (!applied) {
+    draft = null;
+    // 未应用就关闭：把预览过的图标恢复成已保存的设置。
+    const saved = getSettings();
+    iconPreviewHandler?.(saved.iconTheme, saved.iconContrast);
+  }
 }
 
-export function initSettingsPanel({ onApply, getTerminalInfo, onPersistResult } = {}) {
+export function initSettingsPanel({ onApply, getTerminalInfo, onPersistResult, onPreviewIcons } = {}) {
   applyHandler = onApply || null;
   terminalInfoGetter = getTerminalInfo || null;
   persistReporter = onPersistResult || null;
+  iconPreviewHandler = onPreviewIcons || null;
   cacheEls();
   if (!els.overlay) return;
   if (!els.overlay.dataset.bound) {

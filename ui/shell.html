@@ -393,6 +393,8 @@
     background: var(--bg-sunken);
   }
   .newfile input { flex: 1; font-family: var(--mono); font-size: var(--fs-sm); }
+  .newfile-icon { flex: none; display: flex; width: 14px; height: 14px; }
+  .newfile-icon .ic { width: 14px; height: 14px; }
   .newfile-target {
     flex: none;
     max-width: 45%;
@@ -542,10 +544,13 @@
   .twist .ic { width: 12px; height: 12px; }
   .tree-row.dir[aria-expanded="true"] .twist { transform: rotate(90deg); }
   .tree-row.root { color: var(--fg); font-weight: var(--fw-semibold); }
-  .tree-row.root .kind { color: var(--ring); }
 
-  .kind { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--fg-mute); }
-  .tree-row:hover .kind, .tree-row[aria-selected="true"] .kind { color: var(--fg-soft); }
+  /* File-type glyphs carry their own colours, so no currentColor tinting here.
+     Light-mode contrast is handled at runtime in file-icons.js (see the
+     "浅色对比度" setting), not with a CSS filter. */
+  .fi { display: block; flex: none; }
+  .kind { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
+  .tree-row .kind .fi { width: 16px; height: 16px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tree-row .badge { margin-left: var(--space-2xs); }
   /* 二进制或超大文件：仍然列出，但不可在编辑器中打开 */
@@ -973,8 +978,8 @@
     font-style: normal;
     font-weight: var(--fw-medium);
   }
-  .file-tab-kind { flex: none; display: flex; opacity: .72; }
-  .file-tab-kind .ic { width: 12px; height: 12px; }
+  .file-tab-kind { flex: none; display: flex; }
+  .file-tab-kind .fi { width: 16px; height: 16px; }
   .file-tab-name {
     flex: 1;
     min-width: 0;
@@ -1610,6 +1615,7 @@
   .seg button + button { border-left: 1px solid var(--line-soft); }
   .seg button:hover:not(:disabled) { background: var(--bg-hover); }
   .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); font-weight: var(--fw-medium); }
+  .seg.seg-compact button { padding: 0 7px; }
 
   .switch {
     position: relative;
@@ -1707,9 +1713,8 @@
     color: var(--fg-soft);
   }
   .quick-open-row.active { background: var(--accent-soft); }
-  .quick-open-kind { flex: none; display: flex; align-items: center; color: var(--fg-mute); }
-  .quick-open-kind .ic { width: 14px; height: 14px; }
-  .quick-open-row.active .quick-open-kind { color: var(--ring); }
+  .quick-open-kind { flex: none; display: flex; align-items: center; }
+  .quick-open-kind .fi { width: 16px; height: 16px; }
   .quick-open-name {
     flex: none;
     max-width: 46%;
@@ -2344,7 +2349,7 @@
 
   <div id="editorShell" class="workspace-shell">
   <div id="newFileBar" class="newfile hidden">
-    <span class="ic-slot" data-icon="file-plus"></span>
+    <span id="newFileIcon" class="newfile-icon"></span>
     <span id="newFileTarget" class="newfile-target"></span>
     <input id="newFilePath" type="text" spellcheck="false" autocomplete="off"
            placeholder="输入名称" aria-label="新文件或文件夹名称" />
@@ -2652,6 +2657,26 @@
                 <button type="button" data-value="dark" aria-pressed="false">深色</button>
               </div>
               <button type="button" class="setting-reset" data-reset="theme" title="跟随 Antigravity" aria-label="主题恢复默认"></button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label">文件图标</span>
+            <div class="setting-control">
+              <div id="setIconTheme" class="seg seg-compact" role="group" aria-label="文件图标">
+                <button type="button" data-value="material" aria-pressed="true">Material</button>
+                <button type="button" data-value="vscode" aria-pressed="false">VS Code</button>
+                <button type="button" data-value="catppuccin" aria-pressed="false">Catppuccin</button>
+                <button type="button" data-value="tabler" aria-pressed="false">Tabler</button>
+              </div>
+              <button type="button" class="setting-reset" data-reset="iconTheme" title="恢复默认" aria-label="文件图标恢复默认"></button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="setIconContrast" title="浅色界面下按此对比度压深彩色图标">浅色对比度</label>
+            <div class="setting-control">
+              <input id="setIconContrast" type="range" min="1.4" max="5.5" step="0.1" aria-describedby="setIconContrastValue" />
+              <span id="setIconContrastValue" class="setting-value">3.2:1</span>
+              <button type="button" class="setting-reset" data-reset="iconContrast" title="恢复默认" aria-label="浅色对比度恢复默认"></button>
             </div>
           </div>
         </section>
