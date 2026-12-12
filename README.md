@@ -17,6 +17,7 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 - **多项目统一文件树**：读取 `~/.gemini/config/projects/*.json`，按项目名分组；同一文件夹被多个
   项目引用时会分别出现在各自项目下，编辑任意一处即同一文件。目录随展开逐层读取，`node_modules`
   这类大目录在打开前不占开销。
+- **多文件标签**：顶部标签栏同时打开多个文件；单击树为预览标签，双击或开始编辑后固定；按项目记住标签会话，支持 Ctrl+W / 中键关闭。
 - **Monaco 编辑器**：js/ts/vue/json/html/css/md 以及 py/java/cpp/php/rs/sql 等常见文本格式的语法高亮；
   支持关键字补全、查找替换、小地图与字体连字。
 - **图片、SVG 与 README 预览**：png/jpg/gif/webp/bmp/ico/avif 图片在面板内直接查看（透明棋盘格、

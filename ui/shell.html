@@ -844,6 +844,89 @@
 
   .pane-view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
+  .file-tabs-bar {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    min-height: 30px;
+    max-height: 30px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--bg-sunken);
+    scrollbar-width: thin;
+  }
+  .file-tabs-bar.hidden { display: none !important; }
+
+  .file-tab {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    max-width: 200px;
+    height: auto;
+    min-height: 29px;
+    padding: 0 var(--space-2xs) 0 var(--space-xs);
+    border: none;
+    border-right: 1px solid var(--line-soft);
+    border-radius: 0;
+    background: transparent;
+    color: var(--fg-soft);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-normal);
+    cursor: pointer;
+  }
+  .file-tab:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .file-tab.active {
+    background: var(--bg);
+    color: var(--fg);
+    font-weight: var(--fw-medium);
+    box-shadow: inset 0 -2px 0 var(--ring);
+  }
+  .file-tab.preview .file-tab-name {
+    font-style: italic;
+  }
+  .file-tab:not(.preview) .file-tab-name {
+    font-style: normal;
+    font-weight: var(--fw-medium);
+  }
+  .file-tab-kind { flex: none; display: flex; opacity: .72; }
+  .file-tab-kind .ic { width: 12px; height: 12px; }
+  .file-tab-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-tab-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warn);
+  }
+  .file-tab-dot.hidden { display: none !important; }
+  .file-tab-close {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--fg-mute);
+  }
+  .file-tab-close:hover:not(:disabled) {
+    background: var(--bg-active);
+    color: var(--fg);
+  }
+  .file-tab-close .ic { width: 12px; height: 12px; }
+
   #code { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .editor-mount {
     flex: 1;
@@ -2238,6 +2321,7 @@
       </div>
 
       <div id="paneEditor" class="pane-view">
+        <div id="fileTabsBar" class="file-tabs-bar hidden" role="tablist" aria-label="已打开的文件"></div>
         <div id="empty" class="empty">
           <div class="empty-glyph"><span class="ic-slot" data-icon="file-code"></span></div>
           <span class="empty-title">从左侧选择一个文件</span>

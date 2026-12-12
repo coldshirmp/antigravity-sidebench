@@ -3,6 +3,20 @@ export type Release = { version: string; date: string; en: string[]; zh: string[
 
 export const CHANGELOG: Release[] = [
   {
+    "version": "0.0.8",
+    "date": "2026-12-12",
+    "en": [
+      "Multi-tab editor: open several files in one editor column with a scrollable tab bar; preview tabs (single-click in the tree) vs pinned tabs (double-click, edit, Ctrl+P, or Git).",
+      "Per-project tab sessions persist in the browser (`localStorage`): switching projects restores that project's tabs and active file.",
+      "Close tabs with the × button, middle-click, or Ctrl+W."
+    ],
+    "zh": [
+      "多标签编辑：编辑区顶部标签栏可同时打开多个文件；单击树为预览标签（斜体、可被替换），双击/编辑/Ctrl+P/Git 打开为固定标签。",
+      "按项目记住标签与当前文件（`localStorage`），切换项目后恢复各自会话。",
+      "可用标签上的 ×、中键或 Ctrl+W 关闭标签。"
+    ]
+  },
+  {
     "version": "0.0.7",
     "date": "2026-12-10",
     "en": [

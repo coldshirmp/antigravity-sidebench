@@ -29,6 +29,7 @@ const $ = (id) => document.getElementById(id);
 
 const STORAGE_PROJECT = 'sidebench:project-id';
 const STORAGE_SIDEBAR = 'sidebench:sidebar-collapsed';
+const STORAGE_FILE_TABS = 'sidebench:file-tabs:v1';
 
 const el = {
   bootScreen: $('bootScreen'),
@@ -71,6 +72,7 @@ const el = {
   tabDiff: $('tabDiff'),
   tabHistory: $('tabHistory'),
   paneEditor: $('paneEditor'),
+  fileTabsBar: $('fileTabsBar'),
   viewToggle: $('viewToggle'),
   viewSourceBtn: $('viewSourceBtn'),
   viewPreviewBtn: $('viewPreviewBtn'),
@@ -116,7 +118,7 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'antigravity-sidebench', version: '0.0.6' }, {});
+const app = new App({ name: 'antigravity-sidebench', version: '0.0.8' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
@@ -182,6 +184,9 @@ const state = {
   quickOpenBusy: false,
   /** 快速打开索引是否已就绪（刷新后重新建立） */
   quickOpenReady: false,
+  /** projectId → { tabs: TabRecord[], activeAbs } */
+  tabSessions: new Map(),
+  tabPersistTimer: null,
 };
 
 let codeEditor = null;
@@ -1382,7 +1387,7 @@ function appendScmChangeRow(wrap, git, ch, side = 'unstaged') {
   pathSpan.title = ch.abs;
   pathSpan.addEventListener('click', (e) => {
     e.preventDefault();
-    if (ch.kind !== 'deleted' && ch.worktree !== 'D') void openFile(ch.abs);
+    if (ch.kind !== 'deleted' && ch.worktree !== 'D') void requestOpenFile(ch.abs, { pinned: true });
   });
   lab.append(cb, badge, pathSpan);
 
@@ -1423,6 +1428,8 @@ function markDirty() {
     el.save.disabled = false;
     setFileState(`${basename(state.openAbs)} · 未保存`, 'dirty');
     setStatus('有未保存的更改 · Ctrl+S 保存');
+    pinActiveTabIfNeeded();
+    renderFileTabs();
   }
   scheduleMarkdownPreview();
 }
@@ -1619,6 +1626,330 @@ function closeEditorPane() {
   if (state.viewMode !== 'history') {
     switchViewMode('editor');
   }
+  const sess = getCurrentProjectSession();
+  if (sess) {
+    sess.activeAbs = '';
+    schedulePersistTabSessions();
+  }
+  renderFileTabs();
+}
+
+/* ----------------------------------------------------------- file tabs */
+
+/**
+ * @typedef {{ abs: string, pinned: boolean, cache?: TabEditorCache | null }} TabRecord
+ * @typedef {{ version: string, dirty: boolean, conflicted: boolean, docKind: 'text'|'image', fileView: string, text: string, imageBytes: number, imageError: string }} TabEditorCache
+ */
+
+function getCurrentProjectSession() {
+  const id = state.selectedProjectId;
+  if (!id) return null;
+  if (!state.tabSessions.has(id)) {
+    state.tabSessions.set(id, { tabs: [], activeAbs: '' });
+  }
+  return state.tabSessions.get(id);
+}
+
+function loadTabSessionsFromStorage() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_FILE_TABS) || '');
+    if (!raw?.byProject || typeof raw.byProject !== 'object') return;
+    for (const [pid, sess] of Object.entries(raw.byProject)) {
+      if (!sess || !Array.isArray(sess.tabs)) continue;
+      const tabs = sess.tabs
+        .filter((t) => t?.abs)
+        .map((t) => ({
+          abs: t.abs,
+          pinned: t.pinned !== false,
+          cache: null,
+        }));
+      state.tabSessions.set(pid, {
+        tabs,
+        activeAbs: typeof sess.activeAbs === 'string' ? sess.activeAbs : '',
+      });
+    }
+  } catch {
+    /* ignore corrupt storage */
+  }
+}
+
+function schedulePersistTabSessions() {
+  if (state.tabPersistTimer) clearTimeout(state.tabPersistTimer);
+  state.tabPersistTimer = setTimeout(() => {
+    state.tabPersistTimer = null;
+    persistTabSessionsNow();
+  }, 200);
+}
+
+function persistTabSessionsNow() {
+  const byProject = {};
+  for (const [pid, sess] of state.tabSessions) {
+    byProject[pid] = {
+      tabs: sess.tabs.map(({ abs, pinned }) => ({ abs, pinned })),
+      activeAbs: sess.activeAbs || '',
+    };
+  }
+  try {
+    localStorage.setItem(STORAGE_FILE_TABS, JSON.stringify({ v: 1, byProject }));
+  } catch {
+    /* iframe storage */
+  }
+}
+
+function findTabRecord(abs) {
+  const sess = getCurrentProjectSession();
+  if (!sess) return null;
+  return sess.tabs.find((t) => pathEquals(t.abs, abs)) || null;
+}
+
+function tabShowsDirty(rec) {
+  if (!rec) return false;
+  if (state.openAbs && pathEquals(rec.abs, state.openAbs)) return state.dirty;
+  return Boolean(rec.cache?.dirty);
+}
+
+function flushEditorToTabRecord() {
+  if (!state.openAbs) return;
+  const rec = findTabRecord(state.openAbs);
+  if (!rec) return;
+  rec.cache = {
+    version: state.version,
+    dirty: state.dirty,
+    conflicted: state.conflicted,
+    docKind: state.docKind,
+    fileView: state.fileView,
+    text: state.docKind === 'text' ? editorValue() : '',
+    imageBytes: state.imageBytes,
+    imageError: state.imageError,
+  };
+}
+
+function pinFileTab(abs) {
+  const sess = getCurrentProjectSession();
+  if (!sess) return false;
+  const rec = sess.tabs.find((t) => pathEquals(t.abs, abs));
+  if (!rec || rec.pinned) return false;
+  rec.pinned = true;
+  renderFileTabs();
+  schedulePersistTabSessions();
+  return true;
+}
+
+function pinActiveTabIfNeeded() {
+  if (!state.openAbs) return;
+  pinFileTab(state.openAbs);
+}
+
+function renderFileTabs() {
+  if (!el.fileTabsBar) return;
+  const sess = getCurrentProjectSession();
+  const tabs = sess?.tabs ?? [];
+  el.fileTabsBar.classList.toggle('hidden', !tabs.length);
+  el.fileTabsBar.replaceChildren();
+  if (!tabs.length) return;
+
+  for (const rec of tabs) {
+    const active = state.openAbs && pathEquals(rec.abs, state.openAbs);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `file-tab${active ? ' active' : ''}${rec.pinned ? '' : ' preview'}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(active));
+    btn.title = rec.pinned ? rec.abs : `${rec.abs}\n双击固定标签`;
+    btn.dataset.abs = rec.abs;
+
+    const kind = document.createElement('span');
+    kind.className = 'file-tab-kind';
+    kind.append(iconEl(fileIconName(basename(rec.abs))));
+
+    const name = document.createElement('span');
+    name.className = 'file-tab-name';
+    name.textContent = basename(rec.abs);
+
+    const dot = document.createElement('span');
+    dot.className = `file-tab-dot${tabShowsDirty(rec) ? '' : ' hidden'}`;
+    dot.setAttribute('aria-hidden', 'true');
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'file-tab-close';
+    close.title = '关闭';
+    close.setAttribute('aria-label', `关闭 ${basename(rec.abs)}`);
+    close.append(iconEl('x', 'ic-sm'));
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void closeFileTab(rec.abs);
+    });
+
+    btn.append(kind, name, dot, close);
+    btn.addEventListener('click', () => {
+      if (active) return;
+      void activateFileTab(rec.abs);
+    });
+    btn.addEventListener('dblclick', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      pinFileTab(rec.abs);
+    });
+    btn.addEventListener('auxclick', (event) => {
+      if (event.button === 1) {
+        event.preventDefault();
+        void closeFileTab(rec.abs);
+      }
+    });
+    el.fileTabsBar.append(btn);
+  }
+}
+
+async function ensureCanLeaveActiveFile() {
+  if (!state.openAbs || !state.dirty) return true;
+  const ok = await confirmDiscardUnsaved(basename(state.openAbs));
+  if (!ok) {
+    toast('请先保存（Ctrl+S）或确认放弃未保存内容后再切换文件。');
+    return false;
+  }
+  state.dirty = false;
+  el.save.disabled = true;
+  return true;
+}
+
+async function restoreEditorFromCache(abs, cache) {
+  state.openAbs = abs;
+  state.version = cache.version || '';
+  state.dirty = cache.dirty;
+  state.conflicted = cache.conflicted;
+  state.docKind = cache.docKind || 'text';
+  state.fileView = cache.fileView || 'source';
+  state.imageBytes = cache.imageBytes || 0;
+  state.imageError = cache.imageError || '';
+  state.saving = false;
+  state.imageMeta = null;
+  state.mdRenderToken += 1;
+  switchViewMode('editor');
+  el.empty.classList.add('hidden');
+  if (state.docKind === 'image') {
+    setEditorValue('', { silent: true });
+    el.save.disabled = true;
+    applyFileView();
+    refreshFileStateLabel();
+    renderTree();
+    return;
+  }
+  applyDocToEditor(abs, cache.text ?? '');
+  applyFileView();
+  el.save.disabled = !state.dirty;
+  refreshFileStateLabel();
+  setStatus(abs);
+  renderTree();
+  if (state.fileView === 'source') codeEditor.focus();
+}
+
+async function activateFileTab(abs, { skipDiscard = false } = {}) {
+  if (state.openAbs && pathEquals(abs, state.openAbs)) return true;
+  if (!skipDiscard) {
+    const ok = await ensureCanLeaveActiveFile();
+    if (!ok) return false;
+  }
+  flushEditorToTabRecord();
+  const sess = getCurrentProjectSession();
+  if (!sess) return false;
+  const rec = sess.tabs.find((t) => pathEquals(t.abs, abs));
+  if (!rec) return false;
+  sess.activeAbs = abs;
+  if (rec.cache) {
+    await restoreEditorFromCache(abs, rec.cache);
+  } else {
+    await loadFileIntoEditor(abs);
+  }
+  renderFileTabs();
+  schedulePersistTabSessions();
+  return true;
+}
+
+async function closeFileTab(abs) {
+  const sess = getCurrentProjectSession();
+  if (!sess) return;
+  const idx = sess.tabs.findIndex((t) => pathEquals(t.abs, abs));
+  if (idx < 0) return;
+
+  if (state.openAbs && pathEquals(abs, state.openAbs) && state.dirty) {
+    const ok = await confirmDiscardUnsaved(basename(abs));
+    if (!ok) return;
+    state.dirty = false;
+    el.save.disabled = true;
+  }
+
+  const wasActive = state.openAbs && pathEquals(abs, state.openAbs);
+  sess.tabs.splice(idx, 1);
+  if (wasActive) {
+    const next = sess.tabs[idx] || sess.tabs[idx - 1];
+    if (next) {
+      await activateFileTab(next.abs, { skipDiscard: true });
+    } else {
+      sess.activeAbs = '';
+      closeEditorPane();
+    }
+  } else {
+    renderFileTabs();
+  }
+  schedulePersistTabSessions();
+}
+
+async function requestOpenFile(abs, { pinned = true } = {}) {
+  if (!abs) return;
+  const sess = getCurrentProjectSession();
+  if (!sess) return;
+
+  const existing = sess.tabs.find((t) => pathEquals(t.abs, abs));
+  if (existing) {
+    if (pinned) existing.pinned = true;
+    if (state.openAbs && pathEquals(abs, state.openAbs)) {
+      renderFileTabs();
+      schedulePersistTabSessions();
+      return;
+    }
+    await activateFileTab(abs);
+    return;
+  }
+
+  if (pinned) {
+    if (!(await ensureCanLeaveActiveFile())) return;
+    flushEditorToTabRecord();
+    sess.tabs.push({ abs, pinned: true, cache: null });
+    sess.activeAbs = abs;
+    await loadFileIntoEditor(abs);
+  } else {
+    if (!(await ensureCanLeaveActiveFile())) return;
+    flushEditorToTabRecord();
+    sess.tabs = sess.tabs.filter((t) => t.pinned);
+    sess.tabs.push({ abs, pinned: false, cache: null });
+    sess.activeAbs = abs;
+    await loadFileIntoEditor(abs);
+  }
+  renderFileTabs();
+  schedulePersistTabSessions();
+}
+
+async function restoreProjectTabsIfAny() {
+  const sess = getCurrentProjectSession();
+  if (!sess?.tabs.length) {
+    renderFileTabs();
+    return;
+  }
+  renderFileTabs();
+  let active = sess.activeAbs;
+  if (!active || !sess.tabs.some((t) => pathEquals(t.abs, active))) {
+    active = sess.tabs[sess.tabs.length - 1].abs;
+  }
+  try {
+    await activateFileTab(active, { skipDiscard: true });
+  } catch {
+    sess.tabs = sess.tabs.filter((t) => !pathEquals(t.abs, active));
+    sess.activeAbs = '';
+    closeEditorPane();
+    renderFileTabs();
+    schedulePersistTabSessions();
+  }
 }
 
 function renderTree() {
@@ -1693,7 +2024,10 @@ function renderChildren(dirAbs, depth, git, parent) {
           ? () => toast(item.kind === 'image'
             ? `图片超过 ${MAX_IMAGE_MB} MB，暂不支持预览。`
             : `该文件是二进制或超过 ${MAX_OPEN_MB} MB，无法在编辑器中打开。`)
-          : () => openFile(item.abs),
+          : () => void requestOpenFile(item.abs, { pinned: false }),
+      onOpenFilePinned: item.type === 'file' && item.readable !== false
+        ? () => void requestOpenFile(item.abs, { pinned: true })
+        : null,
     });
     parent.append(row);
     if (item.type === 'file' && item.readable === false) {
@@ -1719,7 +2053,7 @@ function appendHintRow(parent, depth, text) {
   parent.append(hint);
 }
 
-function makeRow({ abs, type, label, depth, isExpanded, onClick, gitBadge = '', isRoot = false }) {
+function makeRow({ abs, type, label, depth, isExpanded, onClick, onOpenFilePinned = null, gitBadge = '', isRoot = false }) {
   const row = document.createElement('div');
   row.className = `tree-row ${type === 'directory' ? 'dir' : 'file'}${isRoot ? ' root' : ''}`;
   row.setAttribute('role', 'treeitem');
@@ -1771,8 +2105,28 @@ function makeRow({ abs, type, label, depth, isExpanded, onClick, gitBadge = '', 
   row.addEventListener('click', (e) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    if (onOpenFilePinned) {
+      if (row._fileOpenTimer) clearTimeout(row._fileOpenTimer);
+      row._fileOpenTimer = setTimeout(() => {
+        row._fileOpenTimer = null;
+        onClick();
+      }, 280);
+      return;
+    }
     onClick();
   });
+  if (onOpenFilePinned) {
+    row.addEventListener('dblclick', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (row._fileOpenTimer) {
+        clearTimeout(row._fileOpenTimer);
+        row._fileOpenTimer = null;
+      }
+      onOpenFilePinned();
+    });
+  }
   row.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -2035,14 +2389,20 @@ function confirmDiscardSelected(repoRoot, paths) {
 
 /** 丢弃后如果正打开着这些文件，刷新或关闭编辑器。 */
 async function reloadAfterRevert(paths) {
+  const sess = getCurrentProjectSession();
+  for (const p of paths) {
+    const rec = sess?.tabs.find((t) => pathEquals(t.abs, p));
+    if (rec) rec.cache = null;
+  }
   if (!state.openAbs || !paths.some((p) => pathEquals(p, state.openAbs))) return;
   try {
     const doc = await callTool('read_file', { abs: state.openAbs });
     applyDocToEditor(state.openAbs, doc.content);
     state.version = doc.version;
     state.dirty = false;
+    renderFileTabs();
   } catch {
-    closeEditorPane();
+    void closeFileTab(state.openAbs);
   }
 }
 
@@ -2402,10 +2762,10 @@ async function handlePreviewLink(href) {
   if (!isMarkdownLink(target)) return;
   const abs = resolveRelative(parentOf(state.openAbs), rootFolderFor(state.openAbs), target);
   if (!abs || pathEquals(abs, state.openAbs)) return;
-  await openFile(abs);
+  await requestOpenFile(abs, { pinned: true });
 }
 
-async function openImageFile(abs) {
+async function loadImageIntoEditor(abs) {
   try {
     const asset = await callTool('read_image', { abs });
     if (!asset?.base64 || !asset?.mime) throw new Error('未收到图片内容');
@@ -2428,6 +2788,7 @@ async function openImageFile(abs) {
     switchViewMode('editor');
     applyFileView();
     // 尺寸在图片解码完成后补上，先给出文件大小。
+    el.empty.classList.add('hidden');
     setFileState(`${basename(asset.abs)} · 只读`, 'saved');
     setStatus(`${asset.abs} · 只读 · ${formatSize(state.imageBytes)}`);
     renderTree();
@@ -2451,21 +2812,11 @@ async function openImageFile(abs) {
     setStatus(state.imageError);
     renderTree();
   }
+  renderFileTabs();
 }
 
-async function openFile(abs) {
-  if (abs === state.openAbs) return;
-
-  if (state.dirty) {
-    const ok = await confirmDiscardUnsaved(basename(state.openAbs));
-    if (!ok) {
-      toast('请先保存（Ctrl+S）或确认放弃未保存内容后再切换文件。');
-      return;
-    }
-    state.dirty = false;
-    el.save.disabled = true;
-  }
-
+/** 将文件内容载入当前编辑器（标签切换与 requestOpenFile 调用；不负责标签栏逻辑）。 */
+async function loadFileIntoEditor(abs) {
   if (isImagePath(abs)) {
     setStatus('正在打开图片…');
     try {
@@ -2473,7 +2824,7 @@ async function openFile(abs) {
     } catch {
       /* 展开失败不影响直接预览 */
     }
-    await openImageFile(abs);
+    await loadImageIntoEditor(abs);
     return;
   }
 
@@ -2498,16 +2849,19 @@ async function openFile(abs) {
     if (doc.bytes > LARGE_FILE_MB * 1_000_000) {
       toast(`文件较大（${formatSize(doc.bytes)}），编辑器可能会变慢。`);
     }
+    el.empty.classList.add('hidden');
     switchViewMode('editor');
     applyFileView();
     el.save.disabled = true;
     refreshFileStateLabel();
     setStatus(`${doc.abs} · ${formatSize(doc.bytes)} · UTF-8`);
     renderTree();
+    renderFileTabs();
     if (state.fileView === 'source') codeEditor.focus();
   } catch (error) {
     setStatus('打开文件失败');
     toast(error.message || '无法打开此文件');
+    throw error;
   }
 }
 
@@ -2775,17 +3129,9 @@ async function acceptQuickOpen(index) {
     codeEditor?.focus();
     return;
   }
-  if (state.dirty) {
-    const ok = await confirmDiscardUnsaved(basename(state.openAbs));
-    if (!ok) {
-      toast('请先保存（Ctrl+S）或确认放弃未保存内容后再切换文件。');
-      return;
-    }
-    state.dirty = false;
-    el.save.disabled = true;
-  }
-  // 目标文件可能属于另一个项目，先把项目切过去，左侧树才有对应节点。
   if (pick.projectId && pick.projectId !== state.selectedProjectId) {
+    flushEditorToTabRecord();
+    schedulePersistTabSessions();
     state.selectedProjectId = pick.projectId;
     try {
       localStorage.setItem(STORAGE_PROJECT, pick.projectId);
@@ -2794,8 +3140,9 @@ async function acceptQuickOpen(index) {
     }
     populateProjectSelect();
     renderTree();
+    renderFileTabs();
   }
-  await openFile(pick.abs);
+  await requestOpenFile(pick.abs, { pinned: true });
 }
 
 async function saveCurrentFile() {
@@ -2824,6 +3171,8 @@ async function saveCurrentFile() {
     state.imageCache.delete(pathKey(doc.abs));
     refreshFileStateLabel();
     setStatus(`${doc.abs} · ${formatSize(doc.bytes)} · 已保存`);
+    flushEditorToTabRecord();
+    renderFileTabs();
     await refreshGitForOpenFile();
   } catch (error) {
     state.conflicted = true;
@@ -2852,9 +3201,8 @@ async function onProjectSelectChange(nextId) {
     return;
   }
 
-  if (state.openAbs) {
-    closeEditorPane();
-  }
+  flushEditorToTabRecord();
+  schedulePersistTabSessions();
 
   state.selectedProjectId = nextId;
   try {
@@ -2866,6 +3214,7 @@ async function onProjectSelectChange(nextId) {
   syncProjectSelectLabel();
   setProjectSelectOpen(false);
   renderTree();
+  await restoreProjectTabsIfAny();
   const active = findGroupById(nextId);
   if (active) {
     setStatus(`已切换到 ${active.name}`);
@@ -2913,12 +3262,20 @@ el.quickOpen?.addEventListener('mousedown', (event) => {
 // 编辑器内的 Ctrl+P 由 Monaco 命令处理；这里覆盖焦点在侧栏/按钮上的情况。
 document.addEventListener('keydown', (event) => {
   const mod = event.ctrlKey || event.metaKey;
-  if (!mod || event.altKey || event.shiftKey) return;
-  if (event.key !== 'p' && event.key !== 'P') return;
-  if (state.surfaceMode !== 'editor') return;
-  if (!el.quickOpen.classList.contains('hidden')) return;
-  event.preventDefault();
-  openQuickOpen();
+  if (!mod || event.altKey) return;
+  if (!event.shiftKey && (event.key === 'p' || event.key === 'P')) {
+    if (state.surfaceMode !== 'editor') return;
+    if (!el.quickOpen.classList.contains('hidden')) return;
+    event.preventDefault();
+    openQuickOpen();
+    return;
+  }
+  if (!event.shiftKey && (event.key === 'w' || event.key === 'W')) {
+    if (state.surfaceMode !== 'editor' || !state.openAbs) return;
+    if (state.viewMode !== 'editor') return;
+    event.preventDefault();
+    void closeFileTab(state.openAbs);
+  }
 });
 
 el.projectSelectBtn.addEventListener('click', () => {
@@ -3171,19 +3528,11 @@ async function createFile() {
   }
   try {
     const doc = await callTool('create_file', { abs, content: '' });
-    state.openAbs = doc.abs;
-    state.version = doc.version;
-    state.dirty = false;
-    applyDocToEditor(doc.abs, doc.content);
-    el.code.classList.remove('hidden');
-    el.empty.classList.add('hidden');
-    el.save.disabled = true;
     el.newFileBar.classList.add('hidden');
-    setFileState(basename(doc.abs), 'saved');
     setStatus(`已创建 ${doc.abs}`);
     toast(`已创建 ${basename(doc.abs)}`);
     await loadAll(true);
-    renderTree();
+    await requestOpenFile(doc.abs, { pinned: true });
     codeEditor.focus();
   } catch (error) {
     toast(error.message || '创建文件失败');
@@ -3312,7 +3661,9 @@ async function boot() {
       editor: afterEditorSidebarLayout,
       terminal: afterTerminalSidebarLayout,
     });
+    loadTabSessionsFromStorage();
     await loadAll();
+    await restoreProjectTabsIfAny();
     hideBootScreen();
   } catch (error) {
     hideBootScreen();
