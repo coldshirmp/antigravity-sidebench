@@ -393,6 +393,15 @@
     background: var(--bg-sunken);
   }
   .newfile input { flex: 1; font-family: var(--mono); font-size: var(--fs-sm); }
+  .newfile-target {
+    flex: none;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg-mute);
+    font-size: var(--fs-sm);
+  }
 
   /* ------------------------------------------------------------- main */
   #editorShell .main {
@@ -501,7 +510,7 @@
     color: var(--fg-soft);
     font-size: var(--fs-md);
     white-space: nowrap;
-    cursor: pointer;
+    cursor: grab;
     user-select: none;
   }
   .tree-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }
@@ -541,6 +550,76 @@
   .tree-row .badge { margin-left: var(--space-2xs); }
   /* 二进制或超大文件：仍然列出，但不可在编辑器中打开 */
   .tree-row.unreadable .name { color: var(--fg-mute); }
+
+  .tree-menu {
+    position: fixed;
+    z-index: 9000;
+    min-width: 190px;
+    padding: var(--space-3xs);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    box-shadow: var(--shadow-md);
+  }
+  .tree-menu.hidden { display: none !important; }
+  .tree-menu button {
+    display: flex;
+    width: 100%;
+    height: 30px;
+    justify-content: flex-start;
+    gap: var(--space-xs);
+    padding: 0 var(--space-xs);
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--fg);
+    font-size: var(--fs-md);
+  }
+  .tree-menu button:hover { background: var(--bg-hover); color: var(--fg); }
+  .tree-menu button.danger { color: var(--err); }
+  .tree-menu button.danger:hover { background: var(--err-soft); }
+  .tree-menu button .ic { width: 14px; height: 14px; }
+
+  .tree-row.drag-over { background: var(--accent-soft); outline: 1px dashed var(--ring); outline-offset: -1px; }
+  .tree-row.dragging { opacity: .55; }
+  .tree-row.tree-target { background: var(--accent-faint); }
+
+  .tree-inline-create {
+    gap: var(--space-2xs);
+    padding-right: var(--space-xs);
+    background: var(--accent-faint);
+  }
+  .tree-inline-input {
+    flex: 1;
+    min-width: 0;
+    height: var(--row-h);
+    border: 1px solid var(--ring);
+    border-radius: var(--radius-xs);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: var(--fs-md);
+    padding: 0 var(--space-2xs);
+  }
+  .tree-root-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3xs);
+    margin-left: auto;
+    padding-right: var(--space-2xs);
+  }
+  .tree-root-actions button {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--fg-mute);
+  }
+  .tree-root-actions button:hover { background: var(--bg-active); color: var(--fg); }
+  .tree-root-actions .ic { width: 12px; height: 12px; }
+
+  .tree-empty-space { min-height: 160px; }
 
   .hint {
     padding: var(--space-sm) var(--pad);
@@ -2257,9 +2336,6 @@
       <button id="refresh" type="button" class="ghost icon-only" title="重新扫描项目文件夹并从磁盘重载已打开的文件（未保存的修改会丢失）" aria-label="刷新">
         <span class="ic-slot" data-icon="refresh-cw"></span>
       </button>
-      <button id="newFile" type="button" class="ghost icon-only" title="新建文件" aria-label="新建文件">
-        <span class="ic-slot" data-icon="file-plus"></span>
-      </button>
       <button id="save" type="button" class="primary" title="保存（Ctrl+S）" disabled>
         <span class="ic-slot" data-icon="save"></span><span class="btn-label">保存</span>
       </button>
@@ -2269,8 +2345,9 @@
   <div id="editorShell" class="workspace-shell">
   <div id="newFileBar" class="newfile hidden">
     <span class="ic-slot" data-icon="file-plus"></span>
+    <span id="newFileTarget" class="newfile-target"></span>
     <input id="newFilePath" type="text" spellcheck="false" autocomplete="off"
-           placeholder="新文件的绝对路径，例如 D:\project\notes\todo.md" aria-label="新文件绝对路径" />
+           placeholder="输入名称" aria-label="新文件或文件夹名称" />
     <button id="newFileCreate" type="button" class="primary">创建</button>
     <button id="newFileCancel" type="button" class="ghost">取消</button>
   </div>
@@ -2460,6 +2537,8 @@
     </div>
   </div>
 </div>
+
+<div id="treeMenu" class="tree-menu hidden" role="menu" aria-label="文件操作"></div>
 
 <div id="overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="overlayTitle" aria-describedby="overlayMsg">
   <div class="dialog">

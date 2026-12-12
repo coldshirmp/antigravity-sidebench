@@ -4,6 +4,20 @@ Every published version of antigravity-sidebench, newest first. The release
 workflow reads this file, so GitHub releases and both sites stay in sync.
 `npm run changelog` regenerates the site data after an edit.
 
+## 0.0.9 — 2026-12-12
+
+### English
+- File tree: right-click a file or folder to create files/folders, rename, copy path, reveal in the system file manager, or delete with confirmation.
+- Drag files and folders onto another folder to move them inside the same project sandbox; open tabs follow renamed and moved paths.
+- Added app-only file operations (`create_dir`, `rename_path`, `move_path`, `delete_path`, `reveal_path`) with sandbox checks.
+- Each project folder row now has inline New File / New Folder actions; the name input appears directly in the tree at its sorted position, like VS Code. Right-click menus close on outside click, support clipboard fallback, and flip upward near the bottom edge.
+
+### 中文
+- 文件树：右键文件或文件夹可新建文件/文件夹、重命名、复制路径、在资源管理器中显示，以及带确认的删除。
+- 支持把文件和文件夹拖到另一个文件夹内移动（仍受项目沙箱约束）；已打开的标签会跟随重命名与移动。
+- 新增仅供面板使用的文件操作（`create_dir`、`rename_path`、`move_path`、`delete_path`、`reveal_path`），全部沿用沙箱校验。
+- 每个项目文件夹行都带「新建文件 / 新建文件夹」入口；输入行直接出现在文件树的排序位置，体验接近 VS Code。右键菜单支持点击外部关闭、剪贴板降级复制，并会在靠近底部时向上展开。
+
 ## 0.0.8 — 2026-12-12
 
 ### English

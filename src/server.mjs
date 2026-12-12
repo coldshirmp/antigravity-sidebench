@@ -7,7 +7,7 @@
  * one of the known project folders.
  */
 
-import { readFile, writeFile, mkdir, readdir, stat, realpath, rename } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, stat, realpath, rename, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -934,6 +934,130 @@ server.registerTool('create_file', {
     };
   }
 });
+
+/** Shared helper for app-only file-tree mutations. */
+function fileMutation(handler) {
+  return async (args) => {
+    try {
+      return await handler(args);
+    } catch (error) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: error?.message || String(error) }],
+      };
+    }
+  };
+}
+
+async function allowedRootsNow() {
+  const projects = await loadProjects();
+  return projects.flatMap((p) => p.folders);
+}
+
+async function assertDistinctPaths(from, to) {
+  const a = path.resolve(from).toLowerCase();
+  const b = path.resolve(to).toLowerCase();
+  if (a === b || b.startsWith(`${a}${path.sep.toLowerCase()}`)) {
+    throw new Error('目标位置不能位于源目录内部。');
+  }
+}
+
+server.registerTool('create_dir', {
+  title: '新建文件夹',
+  description: '在项目文件夹内新建目录，不覆盖已有目录。',
+  inputSchema: { abs: z.string().min(1).max(2000) },
+  _meta: appOnly,
+}, fileMutation(async ({ abs }) => {
+  const target = await safeAbsPath(abs, await allowedRootsNow());
+  await mkdir(target, { recursive: false });
+  return {
+    content: [{ type: 'text', text: `已创建 ${target}` }],
+    structuredContent: { abs: target },
+  };
+}));
+
+server.registerTool('rename_path', {
+  title: '重命名',
+  description: '重命名项目内的文件或文件夹。',
+  inputSchema: {
+    abs: z.string().min(1).max(2000),
+    nextAbs: z.string().min(1).max(2000),
+  },
+  _meta: appOnly,
+}, fileMutation(async ({ abs, nextAbs }) => {
+  const roots = await allowedRootsNow();
+  const from = await safeAbsPath(abs, roots, { mustExist: true });
+  const to = await safeAbsPath(nextAbs, roots);
+  if (path.dirname(from) !== path.dirname(to)) throw new Error('重命名只能修改名称，不能移动位置。');
+  if (from === to) throw new Error('名称没有变化。');
+  await assertDistinctPaths(from, to);
+  await rename(from, to);
+  return {
+    content: [{ type: 'text', text: `已重命名为 ${to}` }],
+    structuredContent: { abs: to },
+  };
+}));
+
+server.registerTool('move_path', {
+  title: '移动文件',
+  description: '将项目内的文件或文件夹移动到另一个目录。',
+  inputSchema: {
+    abs: z.string().min(1).max(2000),
+    targetDir: z.string().min(1).max(2000),
+  },
+  _meta: appOnly,
+}, fileMutation(async ({ abs, targetDir }) => {
+  const roots = await allowedRootsNow();
+  const from = await safeAbsPath(abs, roots, { mustExist: true });
+  const dir = await safeAbsPath(targetDir, roots, { mustExist: true });
+  if (!(await stat(dir)).isDirectory()) throw new Error('目标不是文件夹。');
+  const to = path.join(dir, path.basename(from));
+  await assertDistinctPaths(from, to);
+  if (from === to) return {
+    content: [{ type: 'text', text: '文件已在该目录中。' }],
+    structuredContent: { abs: from, moved: false },
+  };
+  await rename(from, to);
+  return {
+    content: [{ type: 'text', text: `已移动到 ${to}` }],
+    structuredContent: { abs: to, moved: true },
+  };
+}));
+
+server.registerTool('delete_path', {
+  title: '删除文件',
+  description: '删除项目内的文件或文件夹；文件夹会递归删除。',
+  inputSchema: { abs: z.string().min(1).max(2000) },
+  _meta: appOnly,
+}, fileMutation(async ({ abs }) => {
+  const target = await safeAbsPath(abs, await allowedRootsNow(), { mustExist: true });
+  await rm(target, { recursive: true, force: false });
+  return {
+    content: [{ type: 'text', text: `已删除 ${target}` }],
+    structuredContent: { abs: target },
+  };
+}));
+
+server.registerTool('reveal_path', {
+  title: '在资源管理器中显示',
+  description: '在系统文件管理器中显示项目内的文件或文件夹。',
+  inputSchema: { abs: z.string().min(1).max(2000) },
+  _meta: appOnly,
+}, fileMutation(async ({ abs }) => {
+  const target = await safeAbsPath(abs, await allowedRootsNow(), { mustExist: true });
+  const { spawn } = await import('node:child_process');
+  if (process.platform === 'win32') {
+    spawn('explorer.exe', [`/select,${target}`], { detached: true, stdio: 'ignore' }).unref();
+  } else if (process.platform === 'darwin') {
+    spawn('open', ['-R', target], { detached: true, stdio: 'ignore' }).unref();
+  } else {
+    spawn('xdg-open', [path.dirname(target)], { detached: true, stdio: 'ignore' }).unref();
+  }
+  return {
+    content: [{ type: 'text', text: `已在文件管理器中显示 ${target}` }],
+    structuredContent: { abs: target },
+  };
+}));
 
 /* Git tools (UI + Agent): status, stage, diff, log, branches, etc. */
 

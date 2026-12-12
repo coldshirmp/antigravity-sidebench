@@ -57,10 +57,12 @@ const el = {
   save: $('save'),
   newFile: $('newFile'),
   newFileBar: $('newFileBar'),
+  newFileTarget: $('newFileTarget'),
   newFilePath: $('newFilePath'),
   newFileCreate: $('newFileCreate'),
   newFileCancel: $('newFileCancel'),
   tree: $('tree'),
+  treeMenu: $('treeMenu'),
   terminalList: $('terminalList'),
   sideTitle: $('sideTitle'),
   dot: $('dot'),
@@ -118,7 +120,7 @@ const el = {
   overlayCancel: $('overlayCancel'),
 };
 
-const app = new App({ name: 'antigravity-sidebench', version: '0.0.8' }, {});
+const app = new App({ name: 'antigravity-sidebench', version: '0.0.9' }, {});
 
 /* ---------------------------------------------------------------- app state */
 
@@ -187,6 +189,12 @@ const state = {
   /** projectId → { tabs: TabRecord[], activeAbs } */
   tabSessions: new Map(),
   tabPersistTimer: null,
+  treeDragAbs: '',
+  treeMenuAbs: '',
+  treeInputResolver: null,
+  treeSelectedAbs: '',
+  treeSelectedType: '',
+  treeInlineCreate: null,
 };
 
 let codeEditor = null;
@@ -460,6 +468,415 @@ function closeDiscardDialog(result) {
 
 function repoKey(repoRoot) {
   return normalizeAbs(repoRoot).toLowerCase();
+}
+
+/* --------------------------------------------------------- tree mutations */
+
+function closeTreeMenu() {
+  if (!el.treeMenu) return;
+  el.treeMenu.classList.add('hidden');
+  el.treeMenu.replaceChildren();
+  state.treeMenuAbs = '';
+}
+
+document.addEventListener('mousedown', (event) => {
+  if (!el.treeMenu || el.treeMenu.classList.contains('hidden')) return;
+  if (el.treeMenu.contains(event.target)) return;
+  closeTreeMenu();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeTreeMenu();
+});
+
+function defaultCreateTarget() {
+  const group = findGroupById(state.selectedProjectId);
+  return group?.folders?.[0]?.folder || '';
+}
+
+function setTreeTarget(abs, type) {
+  state.treeSelectedAbs = abs || '';
+  state.treeSelectedType = type || '';
+  for (const row of document.querySelectorAll('.tree-row.tree-target')) row.classList.remove('tree-target');
+  if (abs) {
+    const row = [...document.querySelectorAll('.tree-row')]
+      .find((node) => pathEquals(node.dataset.abs || node.title || '', abs));
+    row?.classList.add('tree-target');
+  }
+}
+
+function currentTreeCreateParent() {
+  const abs = state.treeSelectedAbs;
+  if (abs) return state.treeSelectedType === 'file' ? parentOf(abs) : abs;
+  if (state.openAbs) return parentOf(state.openAbs);
+  return defaultCreateTarget();
+}
+
+function requireTreeCreateParent() {
+  const parent = currentTreeCreateParent();
+  if (!parent) {
+    toast('请先选择文件或文件夹。');
+    return '';
+  }
+  return parent;
+}
+
+function beginInlineCreate(kind, parent = currentTreeCreateParent()) {
+  if (!parent) {
+    toast('请先选择文件或文件夹。');
+    return;
+  }
+  state.treeInlineCreate = { parent, kind };
+  state.expanded.add(parent);
+  renderTree();
+  void ensureDirLoaded(parent).then(() => {
+    renderTree();
+    const input = el.tree.querySelector('.tree-inline-input');
+    input?.focus();
+    input?.select();
+  });
+}
+
+function treeEntryCompare(a, b) {
+  const ad = a.type === 'directory' ? 0 : 1;
+  const bd = b.type === 'directory' ? 0 : 1;
+  if (ad !== bd) return ad - bd;
+  return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
+}
+
+function placeInlineRow(parent, row, childRows, name, kind) {
+  const virtual = { type: kind === 'dir' ? 'directory' : 'file', name };
+  let before = null;
+  for (const child of childRows) {
+    if (treeEntryCompare(child.entry, virtual) > 0) { before = child.start; break; }
+  }
+  if (before) {
+    if (row !== before) parent.insertBefore(row, before);
+    return;
+  }
+  if (childRows.length) {
+    const last = childRows[childRows.length - 1].end;
+    const anchor = last && last !== row ? last.nextSibling : null;
+    if (anchor) parent.insertBefore(row, anchor);
+    else parent.append(row);
+  } else {
+    parent.append(row);
+  }
+}
+
+function createInlineCreateRow(parentAbs, depth, parent, childRows) {
+  const row = document.createElement('div');
+  row.className = 'tree-row tree-inline-create';
+  row.style.paddingLeft = `${4 + depth * 14}px`;
+  const kindIcon = document.createElement('span');
+  kindIcon.className = 'kind';
+  kindIcon.append(iconEl(state.treeInlineCreate.kind === 'dir' ? 'folder' : 'file'));
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'tree-inline-input';
+  input.value = state.treeInlineCreate.kind === 'dir' ? 'new-folder' : 'new-file.txt';
+  input.setAttribute('aria-label', '名称');
+  let submitting = false;
+  const finish = () => {
+    state.treeInlineCreate = null;
+    renderTree();
+  };
+  const refocus = () => requestAnimationFrame(() => {
+    if (document.contains(input) && !submitting && !input.disabled) {
+      input.focus();
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    }
+  });
+  const submit = async () => {
+    const name = input.value.trim();
+    if (!name) { toast('请填写名称。'); return; }
+    if (name === '.' || name === '..' || /[\\/]/.test(name)) {
+      toast('名称不能包含路径分隔符。');
+      return;
+    }
+    const kind = state.treeInlineCreate.kind;
+    const target = `${parentAbs}${pathSepFor(parentAbs)}${name}`;
+    submitting = true;
+    input.disabled = true;
+    try {
+      if (kind === 'dir') {
+        await callTool('create_dir', { abs: target });
+        setTreeTarget(target, 'directory');
+        state.expanded.add(target);
+      } else {
+        await callTool('create_file', { abs: target, content: '' });
+        setTreeTarget(target, 'file');
+      }
+      invalidateDirCache(parentAbs);
+      state.expanded.add(parentAbs);
+      state.treeInlineCreate = null;
+      await loadAll(true);
+      await reloadExpandedDirs();
+      renderTree();
+      if (kind === 'file') await requestOpenFile(target, { pinned: true });
+      toast(`已创建 ${name}`);
+    } catch (error) {
+      input.disabled = false;
+      submitting = false;
+      toast(error.message || '创建失败');
+      refocus();
+    }
+  };
+  input.addEventListener('input', () => {
+    placeInlineRow(parent, row, childRows, input.value.trim(), state.treeInlineCreate.kind);
+    refocus();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); void submit(); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(); }
+  });
+  row.append(kindIcon, input);
+  placeInlineRow(parent, row, childRows, input.value, state.treeInlineCreate.kind);
+  refocus();
+  return row;
+}
+function treeTargetFromEvent(event) {
+  const row = event.target instanceof Element ? event.target.closest('.tree-row') : null;
+  if (!row) return { abs: defaultCreateTarget(), type: 'root' };
+  const abs = row.dataset.abs || row.title || '';
+  if (!abs) return { abs: defaultCreateTarget(), type: 'root' };
+  const type = row.classList.contains('dir') ? (row.classList.contains('root') ? 'root' : 'directory') : 'file';
+  return { abs, type };
+}
+
+function showRootTreeMenu(x, y) {
+  const target = requireTreeCreateParent();
+  if (!target) return;
+  showTreeMenu(target, 'directory', x, y);
+}
+
+function showTreeMenu(abs, type, x, y) {
+  if (!el.treeMenu) return;
+  closeTreeMenu();
+  state.treeMenuAbs = abs;
+  const addItem = (label, iconName, danger, handler) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = danger ? 'danger' : '';
+    btn.setAttribute('role', 'menuitem');
+    btn.innerHTML = icon(iconName) + `<span>${label}</span>`;
+    btn.addEventListener('click', () => {
+      closeTreeMenu();
+      void handler();
+    });
+    el.treeMenu.append(btn);
+  };
+  addItem('新建文件', 'file-plus', false, () => promptTreeInput('新建文件', '文件名', 'new-file.txt', (name) => void createTreeNode(abs, type, name, 'file')));
+  addItem('新建文件夹', 'folder', false, () => promptTreeInput('新建文件夹', '文件夹名', 'new-folder', (name) => void createTreeNode(abs, type, name, 'dir')));
+  if (type !== 'root') {
+    addItem('重命名', 'pencil', false, () => promptTreeInput('重命名', '新名称', basename(abs), (name) => void renameTreeNode(abs, name)));
+    addItem('复制路径', 'copy', false, () => copyText(abs));
+    addItem('在资源管理器中显示', 'external-link', false, () => void revealTreeNode(abs));
+    addItem('删除', 'trash', true, () => confirmTreeDelete(abs, type));
+  }
+  el.treeMenu.classList.remove('hidden');
+  const rect = el.treeMenu.getBoundingClientRect();
+  const width = rect.width || 200;
+  const height = rect.height || 0;
+  const left = Math.max(4, Math.min(x, window.innerWidth - width - 4));
+  const top = Math.max(4, Math.min(y, window.innerHeight - height - 4));
+  el.treeMenu.style.left = `${left}px`;
+  el.treeMenu.style.top = `${top}px`;
+  el.treeMenu.querySelector('button')?.focus();
+}
+
+function promptTreeInput(title, label, initial, onSubmit) {
+  openDialog({ title, message: label, okLabel: '确定' });
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.value = initial;
+  input.setAttribute('aria-label', label);
+  input.style.width = '100%';
+  input.style.marginTop = '8px';
+  el.overlayMsg.append(input);
+  const finish = (ok) => {
+    el.overlayOk.removeEventListener('click', onOk);
+    el.overlayCancel.removeEventListener('click', onCancel);
+    input.removeEventListener('keydown', onKey);
+    el.overlay.classList.add('hidden');
+    if (ok) onSubmit(input.value.trim());
+  };
+  const onOk = () => finish(true);
+  const onCancel = () => finish(false);
+  const onKey = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  };
+  el.overlayOk.addEventListener('click', onOk);
+  el.overlayCancel.addEventListener('click', onCancel);
+  input.addEventListener('keydown', onKey);
+  requestAnimationFrame(() => { input.focus(); input.select(); });
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast('路径已复制');
+      return;
+    }
+  } catch {
+    /* iframe 里剪贴板 API 常被拒绝，继续走 execCommand 降级。 */
+  }
+  try {
+    const input = document.createElement('textarea');
+    input.value = text;
+    input.setAttribute('readonly', '');
+    input.style.position = 'fixed';
+    input.style.top = '-1000px';
+    input.style.opacity = '0';
+    document.body.append(input);
+    input.select();
+    input.setSelectionRange(0, input.value.length);
+    const ok = document.execCommand('copy');
+    input.remove();
+    if (ok) {
+      toast('路径已复制');
+      return;
+    }
+  } catch {
+    /* ignore */
+  }
+  toast('复制失败，请手动复制：' + text);
+}
+
+function parentForCreate(abs, type) {
+  return type === 'directory' || type === 'root' ? abs : parentOf(abs);
+}
+
+async function createTreeNode(abs, type, name, kind) {
+  if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
+    toast('名称不能包含路径分隔符。');
+    return;
+  }
+  const parent = parentForCreate(abs, type);
+  const sep = pathSepFor(parent);
+  const next = `${parent}${sep}${name}`;
+  try {
+    if (kind === 'file') await callTool('create_file', { abs: next, content: '' });
+    else await callTool('create_dir', { abs: next });
+    invalidateDirCache(parent);
+    state.expanded.add(parent);
+    await loadAll(true);
+    await reloadExpandedDirs();
+    toast(`已创建 ${name}`);
+  } catch (error) {
+    toast(error.message || '创建失败');
+  }
+}
+
+async function renameTreeNode(abs, name) {
+  if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
+    toast('名称不能包含路径分隔符。');
+    return;
+  }
+  try {
+    const result = await callTool('rename_path', { abs, nextAbs: `${parentOf(abs)}${pathSepFor(abs)}${name}` });
+    await updateTabsAfterPathMove(abs, result.abs);
+    invalidateDirCache(parentOf(abs));
+    if (isExpandedPath(abs)) {
+      state.expanded.delete(abs);
+      state.expanded.add(result.abs);
+    }
+    await loadAll(true);
+    await reloadExpandedDirs();
+    toast(`已重命名为 ${name}`);
+  } catch (error) {
+    toast(error.message || '重命名失败');
+  }
+}
+
+function confirmTreeDelete(abs, type) {
+  openDialog({
+    title: type === 'directory' ? '删除文件夹？' : '删除文件？',
+    message: `「${basename(abs)}」将被删除${type === 'directory' ? '，其中的所有内容也会一起删除' : ''}。此操作无法撤销。`,
+    okLabel: '删除',
+  });
+  const onOk = async () => {
+    el.overlayOk.removeEventListener('click', onOk);
+    await callTool('delete_path', { abs });
+    el.overlay.classList.add('hidden');
+    await removeTabsUnder(abs);
+    invalidateDirCache(parentOf(abs));
+    await loadAll(true);
+    await reloadExpandedDirs();
+    toast('已删除');
+  };
+  el.overlayOk.addEventListener('click', onOk);
+}
+
+async function revealTreeNode(abs) {
+  try {
+    await callTool('reveal_path', { abs });
+    toast('已在文件管理器中显示');
+  } catch (error) {
+    toast(error.message || '无法在文件管理器中显示');
+  }
+}
+
+async function moveTreeEntry(from, targetDir) {
+  if (targetDir === from || targetDir.startsWith(from + '\\') || targetDir.startsWith(from + '/')) {
+    toast('目标位置不能位于源目录内部。');
+    return;
+  }
+  try {
+    const result = await callTool('move_path', { abs: from, targetDir });
+    if (!result.moved) return;
+    await updateTabsAfterPathMove(from, result.abs);
+    invalidateDirCache(parentOf(from));
+    invalidateDirCache(targetDir);
+    state.expanded.add(targetDir);
+    await loadAll(true);
+    await reloadExpandedDirs();
+    toast(`已移动到 ${basename(targetDir)}`);
+  } catch (error) {
+    toast(error.message || '移动失败');
+  }
+}
+
+function invalidateDirCache(abs) {
+  const key = pathKey(abs);
+  for (const k of [...state.dirCache.keys()]) {
+    if (k === key || k.startsWith(`${key}/`)) state.dirCache.delete(k);
+  }
+}
+
+async function updateTabsAfterPathMove(from, to) {
+  for (const sess of state.tabSessions.values()) {
+    for (const tab of sess.tabs) {
+      if (tab.abs === from || tab.abs.startsWith(from + '\\') || tab.abs.startsWith(from + '/')) {
+        tab.abs = to + tab.abs.slice(from.length);
+        tab.cache = null;
+      }
+    }
+    if (sess.activeAbs === from || sess.activeAbs.startsWith(from + '\\') || sess.activeAbs.startsWith(from + '/')) {
+      sess.activeAbs = to + sess.activeAbs.slice(from.length);
+    }
+  }
+  if (state.openAbs && (state.openAbs === from || state.openAbs.startsWith(from + '\\') || state.openAbs.startsWith(from + '/'))) {
+    state.openAbs = to + state.openAbs.slice(from.length);
+    state.dirty = false;
+  }
+  renderFileTabs();
+  schedulePersistTabSessions();
+}
+
+async function removeTabsUnder(abs) {
+  for (const sess of state.tabSessions.values()) {
+    sess.tabs = sess.tabs.filter((t) => !(t.abs === abs || t.abs.startsWith(abs + '\\') || t.abs.startsWith(abs + '/')));
+    if (!sess.tabs.some((t) => pathEquals(t.abs, sess.activeAbs))) sess.activeAbs = sess.tabs[0]?.abs || '';
+  }
+  if (state.openAbs && (state.openAbs === abs || state.openAbs.startsWith(abs + '\\') || state.openAbs.startsWith(abs + '/'))) {
+    closeEditorPane();
+  }
+  renderFileTabs();
+  schedulePersistTabSessions();
 }
 
 function gitBadgeForAbs(git, abs) {
@@ -1987,6 +2404,32 @@ function renderTree() {
       gitBadge: git?.dirtyCount ? String(git.dirtyCount) : '',
       onClick: () => toggleFolder(folder),
     });
+    const rootActions = document.createElement('div');
+    rootActions.className = 'tree-root-actions';
+    const newFileBtn = document.createElement('button');
+    newFileBtn.type = 'button';
+    newFileBtn.title = '在此文件夹新建文件';
+    newFileBtn.setAttribute('aria-label', '在此文件夹新建文件：' + basename(folder));
+    newFileBtn.innerHTML = icon('file-plus', 'ic-sm');
+    newFileBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setTreeTarget(folder, 'root');
+      beginInlineCreate('file', folder);
+    });
+    const newFolderBtn = document.createElement('button');
+    newFolderBtn.type = 'button';
+    newFolderBtn.title = '在此文件夹新建文件夹';
+    newFolderBtn.setAttribute('aria-label', '在此文件夹新建文件夹：' + basename(folder));
+    newFolderBtn.innerHTML = icon('folder', 'ic-sm');
+    newFolderBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setTreeTarget(folder, 'root');
+      beginInlineCreate('dir', folder);
+    });
+    rootActions.append(newFileBtn, newFolderBtn);
+    rootRow.append(rootActions);
     block.append(rootRow);
 
     if (isExpanded) {
@@ -1996,6 +2439,19 @@ function renderTree() {
     }
     el.tree.append(block);
   });
+  const pad = document.createElement('div');
+  pad.className = 'tree-empty-space';
+  pad.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showRootTreeMenu(e.clientX, e.clientY);
+  });
+  el.tree.append(pad);
+  el.tree.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.tree-row') || e.target.closest('.tree-empty-space')) return;
+    e.preventDefault();
+    showRootTreeMenu(e.clientX, e.clientY);
+  });
 }
 
 /** 逐层渲染：子项始终紧跟在父文件夹下面，而不是追加到树尾。 */
@@ -2003,11 +2459,20 @@ function renderChildren(dirAbs, depth, git, parent) {
   const key = dirKey(dirAbs);
   if (state.dirLoading.has(key)) {
     appendHintRow(parent, depth, '加载中…');
+    if (state.treeInlineCreate && pathEquals(state.treeInlineCreate.parent, dirAbs)) {
+      createInlineCreateRow(dirAbs, depth, parent, []);
+    }
     return;
   }
   const entry = state.dirCache.get(key);
-  if (!entry) return;
+  if (!entry) {
+    if (state.treeInlineCreate && pathEquals(state.treeInlineCreate.parent, dirAbs)) {
+      createInlineCreateRow(dirAbs, depth, parent, []);
+    }
+    return;
+  }
 
+  const childRows = [];
   for (const item of entry.items) {
     const isExpanded = item.type === 'directory' ? isExpandedPath(item.abs) : false;
     const badge = item.type === 'file' && git ? gitBadgeForAbs(git, item.abs) : '';
@@ -2030,6 +2495,8 @@ function renderChildren(dirAbs, depth, git, parent) {
         : null,
     });
     parent.append(row);
+    const rowStart = row;
+    let rowEnd = row;
     if (item.type === 'file' && item.readable === false) {
       row.classList.add('unreadable');
       row.title = item.kind === 'image'
@@ -2038,10 +2505,15 @@ function renderChildren(dirAbs, depth, git, parent) {
     }
     if (item.type === 'directory' && isExpanded) {
       renderChildren(item.abs, depth + 1, git, parent);
+      rowEnd = parent.lastElementChild || row;
     }
+    childRows.push({ entry: { type: item.type, name: basename(item.abs) }, start: rowStart, end: rowEnd });
   }
 
   if (!entry.items.length) appendHintRow(parent, depth, '空文件夹');
+  if (state.treeInlineCreate && pathEquals(state.treeInlineCreate.parent, dirAbs)) {
+    createInlineCreateRow(dirAbs, depth, parent, childRows);
+  }
 }
 
 /** 文件树里的缩进提示行（加载中 / 内容过多）。 */
@@ -2060,6 +2532,8 @@ function makeRow({ abs, type, label, depth, isExpanded, onClick, onOpenFilePinne
   row.tabIndex = 0;
   row.style.paddingLeft = `${4 + depth * 14}px`;
   row.title = abs;
+  row.dataset.abs = abs;
+  if (state.treeSelectedAbs && pathEquals(state.treeSelectedAbs, abs)) row.classList.add('tree-target');
 
   if (type === 'directory') {
     const twist = document.createElement('span');
@@ -2102,9 +2576,50 @@ function makeRow({ abs, type, label, depth, isExpanded, onClick, onOpenFilePinne
     row.setAttribute('aria-selected', 'true');
   }
 
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const t = type === 'directory' ? (isRoot ? 'root' : 'directory') : 'file';
+    setTreeTarget(abs, t);
+    showTreeMenu(abs, t, e.clientX, e.clientY);
+  });
+  row.draggable = true;
+  row.addEventListener('dragstart', (e) => {
+    state.treeDragAbs = abs;
+    row.classList.add('dragging');
+    try { e.dataTransfer?.setData('text/plain', abs); } catch { /* ignore */ }
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.dropEffect = 'move';
+    }
+  });
+  row.addEventListener('dragend', () => {
+    state.treeDragAbs = '';
+    row.classList.remove('dragging');
+    for (const node of document.querySelectorAll('.tree-row.drag-over')) node.classList.remove('drag-over');
+  });
+  if (type === 'directory' || type === 'root') {
+    row.addEventListener('dragover', (e) => {
+      if (!state.treeDragAbs || state.treeDragAbs === abs) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      row.classList.add('drag-over');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      row.classList.remove('drag-over');
+      const from = state.treeDragAbs;
+      state.treeDragAbs = '';
+      if (!from || from === abs) return;
+      void moveTreeEntry(from, abs);
+    });
+  }
   row.addEventListener('click', (e) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    const t = type === 'directory' ? (isRoot ? 'root' : 'directory') : 'file';
+    setTreeTarget(abs, t);
     if (onOpenFilePinned) {
       if (row._fileOpenTimer) clearTimeout(row._fileOpenTimer);
       row._fileOpenTimer = setTimeout(() => {
@@ -3490,17 +4005,21 @@ el.refresh.addEventListener('click', async () => {
   }
 });
 
-el.newFile.addEventListener('click', () => {
-  el.newFileBar.classList.toggle('hidden');
-  if (!el.newFileBar.classList.contains('hidden')) {
-    const sep = state.openAbs ? pathSepFor(state.openAbs) : '\\';
-    const suggestion = state.openAbs
-      ? `${parentOf(state.openAbs)}${sep}new-file.txt`
-      : '';
-    el.newFilePath.value = suggestion;
-    el.newFilePath.focus();
-  }
-});
+function openTreeCreateBar(kind) {
+  const parent = requireTreeCreateParent();
+  if (!parent) return;
+  el.newFileBar.classList.remove('hidden');
+  el.newFileBar.dataset.kind = kind;
+  el.newFileBar.dataset.parent = parent;
+  const iconName = kind === 'dir' ? 'folder' : 'file-plus';
+  const iconSlot = el.newFileBar.querySelector('.ic-slot');
+  if (iconSlot) iconSlot.setAttribute('data-icon', iconName);
+  el.newFileTarget.textContent = `位置：${basename(parent)}`;
+  el.newFileTarget.title = parent;
+  el.newFilePath.value = kind === 'dir' ? 'new-folder' : 'new-file.txt';
+  el.newFilePath.focus();
+  el.newFilePath.select();
+}
 
 el.newFileCancel.addEventListener('click', () => el.newFileBar.classList.add('hidden'));
 
@@ -3515,9 +4034,13 @@ el.newFilePath.addEventListener('keydown', (e) => {
 el.newFileCreate.addEventListener('click', () => createFile());
 
 async function createFile() {
-  const abs = el.newFilePath.value.trim();
-  if (!abs) {
-    toast('请填写文件的绝对路径。');
+  const name = el.newFilePath.value.trim();
+  if (!name) {
+    toast('请填写名称。');
+    return;
+  }
+  if (name === '.' || name === '..' || /[\\/]/.test(name)) {
+    toast('名称不能包含路径分隔符。');
     return;
   }
   if (state.dirty) {
@@ -3526,19 +4049,39 @@ async function createFile() {
     state.dirty = false;
     el.save.disabled = true;
   }
+  const parent = el.newFileBar.dataset.parent || requireTreeCreateParent();
+  if (!parent) return;
+  const abs = `${parent}${pathSepFor(parent)}${name}`;
   try {
-    const doc = await callTool('create_file', { abs, content: '' });
+    const kind = el.newFileBar.dataset.kind || 'file';
+    let doc;
+    if (kind === 'dir') {
+      await callTool('create_dir', { abs });
+      doc = { abs };
+    } else {
+      doc = await callTool('create_file', { abs, content: '' });
+    }
     el.newFileBar.classList.add('hidden');
+    setTreeTarget(doc.abs, kind === 'dir' ? 'directory' : 'file');
     setStatus(`已创建 ${doc.abs}`);
     toast(`已创建 ${basename(doc.abs)}`);
+    invalidateDirCache(parent);
+    state.expanded.add(parent);
     await loadAll(true);
-    await requestOpenFile(doc.abs, { pinned: true });
-    codeEditor.focus();
+    await reloadExpandedDirs();
+    if (kind === 'dir') {
+      state.expanded.add(doc.abs);
+      await reloadExpandedDirs();
+      renderTree();
+      setTreeTarget(doc.abs, 'directory');
+    } else {
+      await requestOpenFile(doc.abs, { pinned: true });
+      codeEditor.focus();
+    }
   } catch (error) {
-    toast(error.message || '创建文件失败');
+    toast(error.message || '创建失败');
   }
 }
-
 /* ------------------------------------------------------------------ host */
 
 function syncAppearance(ctx) {

@@ -3,6 +3,12 @@ export type Release = { version: string; date: string; en: string[]; zh: string[
 
 export const CHANGELOG: Release[] = [
   {
+    "version": "0.0.9",
+    "date": "2026-12-12",
+    "en": [],
+    "zh": []
+  },
+  {
     "version": "0.0.8",
     "date": "2026-12-12",
     "en": [

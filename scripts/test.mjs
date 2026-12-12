@@ -112,6 +112,7 @@ try {
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name);
   for (const expected of ['open_editor', 'load_all', 'list_dir', 'index_files', 'read_file', 'read_image', 'read_remote_image', 'save_file', 'create_file',
+    'create_dir', 'rename_path', 'move_path', 'delete_path', 'reveal_path',
     'terminal_list', 'terminal_folders', 'terminal_create', 'terminal_read', 'terminal_write', 'terminal_resize', 'terminal_close', 'terminal_font',
     'git_status', 'git_stage', 'git_unstage', 'git_commit', 'git_pull', 'git_push', 'git_revert',
     'git_diff', 'git_diff_all', 'git_log', 'git_show', 'git_branches', 'git_checkout',
@@ -305,9 +306,26 @@ try {
   const dupResult = await client.callTool({ name: 'create_file', arguments: { abs: newPath } });
   check('refuses to overwrite', dupResult.isError === true);
 
+  console.log('\nTree mutations');
+  const newDir = path.join(projectA, 'notes', 'nested');
+  const mkdirResult = await client.callTool({ name: 'create_dir', arguments: { abs: newDir } });
+  check('creates directory', mkdirResult.isError !== true);
+  const renamed = path.join(projectA, 'notes', 'renamed.md');
+  const renameResult = await client.callTool({ name: 'rename_path', arguments: { abs: newPath, nextAbs: renamed } });
+  check('renames file', renameResult.isError !== true && (await readFile(renamed, 'utf8')) === '- item\n');
+  const moved = path.join(newDir, 'renamed.md');
+  const moveResult = await client.callTool({ name: 'move_path', arguments: { abs: renamed, targetDir: newDir } });
+  check('moves file', moveResult.isError !== true && (await readFile(moved, 'utf8')) === '- item\n');
+  const deleteResult = await client.callTool({ name: 'delete_path', arguments: { abs: newDir } });
+  check('deletes directory recursively', deleteResult.isError !== true);
+  let deletedExists = true;
+  try { await stat(newDir); } catch { deletedExists = false; }
+  check('deleted directory is gone', !deletedExists);
   console.log('\nSandbox');
   const outside = path.join(fakeHome, 'outside.txt');
   await writeFile(outside, 'nope\n', 'utf8');
+  const outsideMutation = await client.callTool({ name: 'delete_path', arguments: { abs: outside } });
+  check('delete outside projects rejected', outsideMutation.isError === true);
 
   const outsideRead = await client.callTool({ name: 'read_file', arguments: { abs: outside } });
   check('blocks file outside any project', outsideRead.isError === true, outsideRead.content?.[0]?.text);
