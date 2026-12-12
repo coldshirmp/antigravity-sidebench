@@ -150,6 +150,10 @@ npm test        # end-to-end MCP test against a temporary fixture home
 npm run changelog  # after editing CHANGELOG.md, refresh the data both sites read
 ```
 
+When a real project fails to read, drive `dist/server.mjs` from a throwaway script instead of leaving it in
+`scripts/`: a probe without assertions rots silently as the tool surface changes. Anything reusable belongs
+in `scripts/test.mjs`.
+
 Publishing a release:
 
 1. Add a section for the new version to `CHANGELOG.md` (English + 中文), then run `npm run changelog`

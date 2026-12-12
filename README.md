@@ -142,6 +142,9 @@ npm test        # 用临时 fixture home 跑端到端 MCP 测试
 npm run changelog  # 改完 CHANGELOG.md 后同步两个官网的数据
 ```
 
+排查某个真实项目读不出来时，写一次性脚本连 `dist/server.mjs` 压一遍即可，不要把它留在 `scripts/`：
+没有断言的脚本会随工具接口变化静默失效。能长期复用的用例请加进 `scripts/test.mjs`。
+
 发布新版本：
 
 1. 在 `CHANGELOG.md` 写上新版本一节（英文 + 中文），然后 `npm run changelog`

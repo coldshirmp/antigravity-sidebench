@@ -53,6 +53,12 @@ await writeFile(
 await writeFile(path.join(projectA, 'huge.png'), Buffer.alloc(11_000_000, 1));
 await writeFile(path.join(projectA, 'big.txt'), 'x'.repeat(3_000_000), 'utf8');
 await writeFile(path.join(projectA, 'huge.txt'), 'x'.repeat(8_500_000), 'utf8');
+await writeFile(path.join(projectA, 'empty.txt'), '');
+await writeFile(path.join(projectA, 'LICENSE'), 'MIT\n', 'utf8');
+await writeFile(path.join(projectA, 'notes.dat'), 'plain text\n', 'utf8');
+await writeFile(path.join(projectA, 'bom.txt'), Buffer.from([0xef, 0xbb, 0xbf, 0x68, 0x69, 0x0a]));
+await writeFile(path.join(projectA, 'latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+await writeFile(path.join(projectA, 'nul.txt'), Buffer.from('nul\u0000byte', 'utf8'));
 await mkdir(path.join(projectA, 'node_modules', 'x'), { recursive: true });
 await writeFile(path.join(projectA, 'node_modules', 'x', 'y.js'), '// vendored\n', 'utf8');
 await mkdir(path.join(projectA, 'dist'), { recursive: true });
@@ -250,6 +256,24 @@ try {
   check('reads a file above 1 MB', bigRead.content.length === 3_000_000);
   const hugeRead = await client.callTool({ name: 'read_file', arguments: { abs: hugePath } });
   check('refuses a file above 8 MB', hugeRead.isError === true);
+
+  console.log('\nEncoding and odd files');
+  const emptyRead = (await client.callTool({ name: 'read_file', arguments: { abs: path.join(projectA, 'empty.txt') } })).structuredContent;
+  check('reads an empty file', emptyRead.content === '');
+  check('empty file reports zero bytes', emptyRead.bytes === 0, String(emptyRead.bytes));
+
+  const licenseRead = (await client.callTool({ name: 'read_file', arguments: { abs: path.join(projectA, 'LICENSE') } })).structuredContent;
+  check('reads a file without an extension', licenseRead.content === 'MIT\n');
+  const datRead = (await client.callTool({ name: 'read_file', arguments: { abs: path.join(projectA, 'notes.dat') } })).structuredContent;
+  check('reads an unknown extension as text', datRead.content === 'plain text\n');
+
+  const bomRead = (await client.callTool({ name: 'read_file', arguments: { abs: path.join(projectA, 'bom.txt') } })).structuredContent;
+  check('decodes UTF-8 with a BOM cleanly', bomRead.content === 'hi\n', JSON.stringify(bomRead.content));
+
+  const latin1Read = await client.callTool({ name: 'read_file', arguments: { abs: path.join(projectA, 'latin1.txt') } });
+  check('refuses invalid UTF-8 instead of mojibake', latin1Read.isError === true && (latin1Read.content?.[0]?.text ?? '').includes('UTF-8'), latin1Read.content?.[0]?.text);
+  const nulRead = await client.callTool({ name: 'read_file', arguments: { abs: path.join(projectA, 'nul.txt') } });
+  check('refuses NUL bytes even with a .txt name', nulRead.isError === true && (nulRead.content?.[0]?.text ?? '').includes('二进制'), nulRead.content?.[0]?.text);
 
   console.log('\nImage preview');
   const imageRead = (await client.callTool({ name: 'read_image', arguments: { abs: pngPath } })).structuredContent;
