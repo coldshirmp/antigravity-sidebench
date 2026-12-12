@@ -117,7 +117,17 @@ async function sync() {
     `${banner}\nexport type Release = { version: string; date: string; en: string[]; zh: string[] }\n\nexport const CHANGELOG: Release[] = ${data}\n`,
     'utf8',
   );
-  console.log(`synced ${releases.length} releases (${releases[0].version} … ${releases[releases.length - 1].version})`);
+  const latest = releases[0].version;
+  const classic = path.join(root, 'site', 'index.html');
+  const classicHtml = await readFile(classic, 'utf8');
+  await writeFile(classic, classicHtml.replace(/(<span class="brand-version">)[^<]+/, `$1${latest}`), 'utf8');
+  const glass = path.join(root, 'site-app', 'src', 'App.tsx');
+  const glassSource = await readFile(glass, 'utf8');
+  await writeFile(glass, glassSource.replace(
+    /(<span className="hidden rounded-full border border-line px-2 py-px font-mono text-\[10px\] font-normal text-mute sm:inline">\s*)[0-9][0-9A-Za-z.+-]*/,
+    `$1${latest}`,
+  ), 'utf8');
+  console.log(`synced ${releases.length} releases (${latest} … ${releases[releases.length - 1].version})`);
 }
 
 const [command = 'sync', arg] = process.argv.slice(2);
