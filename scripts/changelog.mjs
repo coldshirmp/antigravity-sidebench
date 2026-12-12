@@ -118,6 +118,25 @@ async function sync() {
     'utf8',
   );
   const latest = releases[0].version;
+  const downloadFile = `antigravity-sidebench-${latest}-plugin.zip`;
+  const downloadUrl = `https://github.com/coldshirmp/antigravity-sidebench/releases/download/v${latest}/${downloadFile}`;
+  const linkPattern = /https:\/\/github\.com\/coldshirmp\/antigravity-sidebench\/releases\/(?:latest\/download\/|download\/v[^/]+\/)antigravity-sidebench[^"\s]*?-plugin\.zip/g;
+  const namePattern = /(class="install-file-name">)antigravity-sidebench[^<]*-plugin\.zip/;
+  const labelPattern = /\[antigravity-sidebench[^\]]*-plugin\.zip\]/g;
+  const archivePattern = /(Expand-Archive |unzip )antigravity-sidebench[^\s]*?-plugin\.zip/g;
+
+  /** A release ships one package, so every link has to name that version. */
+  async function retargetDownload(relPath) {
+    const file = path.join(root, relPath);
+    const text = await readFile(file, 'utf8');
+    const patched = text
+      .replace(linkPattern, downloadUrl)
+      .replace(namePattern, `$1${downloadFile}`)
+      .replace(labelPattern, `[${downloadFile}]`)
+      .replace(archivePattern, `$1${downloadFile}`);
+    if (patched !== text) await writeFile(file, patched, 'utf8');
+  }
+
   const classic = path.join(root, 'site', 'index.html');
   const classicHtml = await readFile(classic, 'utf8');
   await writeFile(classic, classicHtml.replace(/(<span class="brand-version">)[^<]+/, `$1${latest}`), 'utf8');
@@ -127,6 +146,9 @@ async function sync() {
     /(<span className="hidden rounded-full border border-line px-2 py-px font-mono text-\[10px\] font-normal text-mute sm:inline">\s*)[0-9][0-9A-Za-z.+-]*/,
     `$1${latest}`,
   ), 'utf8');
+  await retargetDownload('site/index.html');
+  await retargetDownload('README.md');
+  await retargetDownload('README.en.md');
   console.log(`synced ${releases.length} releases (${latest} … ${releases[releases.length - 1].version})`);
 }
 

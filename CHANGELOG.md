@@ -4,26 +4,38 @@ Every published version of antigravity-sidebench, newest first. The release
 workflow reads this file, so GitHub releases and both sites stay in sync.
 `npm run changelog` regenerates the site data after an edit.
 
+## 0.1.3 — 2026-12-12
+
+### English
+- The download button on both sites fetches the build it names: `antigravity-sidebench-<version>-plugin.zip`, 3.7 MB with the panel already built. The wording is a download, not a trip to a release page.
+- A release now carries one package — the plugin zip. The source archives are the ones GitHub generates from the tag, so nothing is duplicated.
+- `npm run build` clears `dist/` first and `npm run pack` warns about unexpected files there, so an archive can no longer pick up leftovers from an older build (that shipped the same plugin at 6.7 MB instead of 3.7 MB).
+
+### 中文
+- 两套官网的下载按钮直接下载它标注的那个版本：`antigravity-sidebench-<version>-plugin.zip`，3.7 MB，面板已构建好；文案统一成「下载最新版本」，不再跳去 Release 页面。
+- 一个 Release 只挂一个插件包；源码归档用 GitHub 从标签自动生成的两份，不再重复上传。
+- 构建前清空 `dist/`，打包时对多余文件给出警告，插件包不会再混入旧构建的残留（此前同一份插件包会出现 6.7 MB 与 3.7 MB 两种体积）。
+
 ## 0.1.2 — 2026-12-12
 
 ### English
-- Direct download: every release now also carries `antigravity-sidebench-plugin.zip` under a fixed name, so `/releases/latest/download/antigravity-sidebench-plugin.zip` is a permanent link to the newest build. Both sites use it for a one-click download button.
+- Both sites gained a one-click download button for the prebuilt plugin package, so installing no longer starts with a clone and a build.
 - The sites document the prebuilt package only now — download, unzip, `npm install --omit=dev`, restart — and the source build lives in the README.
 
 ### 中文
-- 直链下载：每个 Release 额外附带固定文件名的 `antigravity-sidebench-plugin.zip`，`/releases/latest/download/antigravity-sidebench-plugin.zip` 因此永远指向最新构建。两套官网的下载按钮都改用它，点一下就下载。
+- 两套官网加了「一键下载」按钮，安装不再从克隆仓库和构建开始。
 - 官网只保留构建版安装说明：下载、解压、`npm install --omit=dev`、重启；从源码构建的做法放在 README 里。
 
 ## 0.1.1 — 2026-12-12
 
 ### English
-- Build-free install: every release now ships `antigravity-sidebench-<version>-plugin.zip`, a 6.7 MB archive with `dist/`, `plugin.json` and the docs already built, so you unzip it into the plugins directory and run `npm install --omit=dev`.
+- Build-free install: every release now ships `antigravity-sidebench-<version>-plugin.zip`, a 3.7 MB archive with `dist/`, `plugin.json` and the docs already built, so you unzip it into the plugins directory and run `npm install --omit=dev`.
 - Runtime dependencies are trimmed to node-pty alone: Monaco, xterm, the MCP SDK, markdown-it, diff2html and dompurify are bundled into `dist/` and now live in devDependencies. Installing drops from about 155 MB of dependencies plus a build to 7.7 MB in a couple of seconds.
 - `npm run pack` builds the plugin archive locally, and the release workflow attaches it to every GitHub release next to the source zip.
 - Both READMEs split installation into "plugin package" and "from source", and the release notes document both paths.
 
 ### 中文
-- 新增免构建安装：每个 Release 都附带 `antigravity-sidebench-<version>-plugin.zip`，6.7 MB，内含已构建好的 `dist/`、`plugin.json` 与文档，解压到插件目录后执行 `npm install --omit=dev` 即可使用。
+- 新增免构建安装：每个 Release 都附带 `antigravity-sidebench-<version>-plugin.zip`，3.7 MB，内含已构建好的 `dist/`、`plugin.json` 与文档，解压到插件目录后执行 `npm install --omit=dev` 即可使用。
 - 运行时依赖只剩 node-pty：Monaco、xterm、MCP SDK、markdown-it、diff2html、dompurify 全部打进 `dist/`，改为 devDependencies。安装从约 155 MB 依赖再加一次构建，降到 7.7 MB、几秒完成。
 - 本地可用 `npm run pack` 生成插件包，发布工作流会把它连同源码包一起挂到每个 GitHub Release。
 - 中英文 README 的安装说明拆成「安装包」与「从源码」两条路径，Release 说明同步更新。

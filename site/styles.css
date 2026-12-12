@@ -444,7 +444,29 @@ html[lang='zh'] .lede { font-size: 16px; }
   font-size: 13px;
 }
 
-.install-download { margin: 10px 0 12px; }
+.install-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 12px 0 14px;
+}
+
+.install-file {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-family: var(--font-code);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-mute);
+}
+
+.install-file-name {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
 
 .meta-line {
   margin-top: 22px;

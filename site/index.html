@@ -60,6 +60,7 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
@@ -75,7 +76,7 @@
     <a class="brand" href="#top">
       <svg class="ic brand-mark" aria-hidden="true"><use href="#i-logo"/></svg>
       <span class="brand-name">antigravity-sidebench</span>
-      <span class="brand-version">0.1.2</span>
+      <span class="brand-version">0.1.3</span>
     </a>
     <nav class="site-nav" aria-label="Primary">
       <a href="#features" data-i18n="nav.features">Features</a>
@@ -263,13 +264,17 @@
           <p class="note" data-i18n="install.s1.note">On macOS or Linux it is ~/.gemini/config/plugins.</p>
         </li>
         <li>
-          <h3 data-i18n="install.s2.title">Download and unpack the plugin package</h3>
-          <p data-i18n="install.s2.body">antigravity-sidebench-&lt;version&gt;-plugin.zip from Releases already contains the built panel. Unpack it here so the folder is antigravity-sidebench, then install its one runtime dependency:</p>
+          <h3 data-i18n="install.s2.title">Download the latest build</h3>
+          <p data-i18n="install.s2.body">The package already contains the built panel. Unpack it here so the folder is antigravity-sidebench, then install its one runtime dependency:</p>
           <p class="install-download">
-            <a class="button button-primary button-sm" href="https://github.com/coldshirmp/antigravity-sidebench/releases/latest/download/antigravity-sidebench-plugin.zip">
-              <span data-i18n="install.s2.download">Download the plugin package</span>
-              <svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
+            <a class="button button-primary" href="https://github.com/coldshirmp/antigravity-sidebench/releases/download/v0.1.3/antigravity-sidebench-0.1.3-plugin.zip">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#i-download"/></svg>
+              <span data-i18n="install.s2.download">Download the latest version</span>
             </a>
+            <span class="install-file">
+              <span class="install-file-name">antigravity-sidebench-0.1.3-plugin.zip</span>
+              <span class="install-file-size" data-i18n="install.s2.size">3.7 MB · panel included</span>
+            </span>
           </p>
           <div class="cmd-holder">
             <pre class="cmd cmd-block" id="install-script"><code>cd antigravity-sidebench
@@ -287,7 +292,7 @@ npm install --omit=dev</code></pre>
         </li>
       </ol>
 
-      <p class="note" data-i18n="install.script.note">6.7 MB, and the panel inside is already built. Unzip, run the two commands above, and Node.js 20+ is all it needs.</p>
+      <p class="note" data-i18n="install.script.note">The panel is prebuilt, so nothing compiles here: unzip, install the one runtime dependency, restart.</p>
     </div>
   </section>
 

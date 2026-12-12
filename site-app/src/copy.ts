@@ -1,3 +1,5 @@
+import { CHANGELOG } from './changelog'
+
 export type Lang = 'en' | 'zh'
 
 export type Copy = {
@@ -20,6 +22,7 @@ export type Copy = {
     copying: string
     copied: string
     download: string
+    size: string
     steps: { title: string; body?: string }[]
     note: string
   }
@@ -83,16 +86,17 @@ export const COPY: Record<Lang, Copy> = {
       steps: [
         { title: 'Open the plugins folder', body: 'On macOS or Linux it is ~/.gemini/config/plugins.' },
         {
-          title: 'Download and unpack the plugin package',
-          body: 'antigravity-sidebench-<version>-plugin.zip from Releases already contains the built panel. Unpack it here so the folder is antigravity-sidebench, then install its one runtime dependency:',
+          title: 'Download the latest build',
+          body: 'The package already contains the built panel. Unpack it into the plugins folder so the folder is antigravity-sidebench, then install its one runtime dependency:',
         },
         {
           title: 'Restart Antigravity',
           body: 'Open Customizations → Plugins, enable antigravity-sidebench, then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar.',
         },
       ],
-      download: 'Download the plugin package',
-      note: '6.7 MB, and the panel inside is already built. Unzip, run the command above, and Node.js 20+ is all it needs.',
+      download: 'Download the latest version',
+      size: '3.7 MB · panel included',
+      note: 'The panel is prebuilt, so nothing compiles here: unzip, install the one runtime dependency, restart.',
     },
     keys: {
       eyebrow: 'Keys',
@@ -178,16 +182,17 @@ export const COPY: Record<Lang, Copy> = {
       steps: [
         { title: '打开插件目录', body: '在 macOS 或 Linux 上是 ~/.gemini/config/plugins。' },
         {
-          title: '下载并解压插件包',
-          body: '从 Releases 下载 antigravity-sidebench-<version>-plugin.zip，里面已含构建好的面板。解压到这里，目录名为 antigravity-sidebench，然后安装它唯一的运行依赖：',
+          title: '下载最新版本',
+          body: '包里已含构建好的面板。解压到插件目录，目录名为 antigravity-sidebench，然后安装它唯一的运行依赖：',
         },
         {
           title: '重启 Antigravity',
           body: '打开「Customizations → Plugins」启用 antigravity-sidebench，启动 MCP 服务 antigravity-sidebench_editor，然后从侧边栏打开面板。',
         },
       ],
-      download: '下载插件包',
-      note: '6.7 MB，包里的面板已经构建好。解压后执行上面那行命令即可，只需要 Node.js 20 以上。',
+      download: '下载最新版本',
+      size: '3.7 MB · 已含构建好的面板',
+      note: '包里的面板是预构建的，本机不需要编译：解压、装一个运行依赖、重启即可。',
     },
     keys: {
       eyebrow: '快捷键',
@@ -228,4 +233,7 @@ export const REPO = 'https://github.com/coldshirmp/antigravity-sidebench'
 export const INSTALL_COMMANDS = `cd antigravity-sidebench
 npm install --omit=dev`
 
-export const DOWNLOAD_URL = `${REPO}/releases/latest/download/antigravity-sidebench-plugin.zip`
+export const DOWNLOAD_FILE = `antigravity-sidebench-${CHANGELOG[0].version}-plugin.zip`
+
+/** One package per release, so the link names the version it belongs to. */
+export const DOWNLOAD_URL = `${REPO}/releases/download/v${CHANGELOG[0].version}/${DOWNLOAD_FILE}`

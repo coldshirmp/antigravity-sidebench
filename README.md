@@ -47,12 +47,12 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 
 ### 方式一：安装包（推荐）
 
-1. 下载 [antigravity-sidebench-plugin.zip](https://github.com/coldshirmp/antigravity-sidebench/releases/latest/download/antigravity-sidebench-plugin.zip)（固定文件名，始终指向最新版；Releases 里还另有一份带版本号的副本）。
+1. 下载 [antigravity-sidebench-0.1.3-plugin.zip](https://github.com/coldshirmp/antigravity-sidebench/releases/download/v0.1.3/antigravity-sidebench-0.1.3-plugin.zip)（3.7 MB，包内面板已构建好；Releases 里只放这一个插件包，源码归档由 GitHub 从标签自动生成）。
 2. 解压到 Antigravity 插件目录（压缩包内已包含 `antigravity-sidebench/` 这一层）：
 
    ```powershell
    cd $env:USERPROFILE\.gemini\config\plugins
-   Expand-Archive antigravity-sidebench-plugin.zip -DestinationPath .
+   Expand-Archive antigravity-sidebench-0.1.3-plugin.zip -DestinationPath .
    cd antigravity-sidebench
    npm install --omit=dev
    ```

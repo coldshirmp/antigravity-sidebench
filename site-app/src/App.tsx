@@ -4,7 +4,7 @@ import { GlassActionButton } from '@/components/liquid-glass/glass-action-button
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 
-import { COPY, DOWNLOAD_URL, INSTALL_COMMANDS, REPO, type Lang } from './copy'
+import { COPY, DOWNLOAD_FILE, DOWNLOAD_URL, INSTALL_COMMANDS, REPO, type Lang } from './copy'
 import { CHANGELOG } from './changelog'
 import {
   GitHubMark,
@@ -12,6 +12,7 @@ import {
   IconArrowUpRight,
   IconChevronRight,
   IconCopy,
+  IconDownload,
   IconFileCode,
   IconFolderGit,
   IconFolderOpen,
@@ -188,7 +189,7 @@ export default function App() {
             <IconLogo className="size-5" />
             <span className="whitespace-nowrap">antigravity-sidebench</span>
             <span className="hidden rounded-full border border-line px-2 py-px font-mono text-[10px] font-normal text-mute sm:inline">
-              0.1.2
+              0.1.3
             </span>
           </a>
 
@@ -442,13 +443,18 @@ export default function App() {
             </ol>
 
             <div className="rounded-2xl border border-hair bg-panel p-4">
-              <div className="mb-3">
+              <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
                 <a
                   href={DOWNLOAD_URL}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#2f6bff] px-3.5 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#2657d6]"
                 >
+                  <IconDownload className="size-[14px]" />
                   {t.install.download}
                 </a>
+                <span className="flex min-w-0 flex-col gap-px font-mono text-[11.5px] leading-relaxed text-mute">
+                  <span className="truncate text-soft">{DOWNLOAD_FILE}</span>
+                  <span>{t.install.size}</span>
+                </span>
               </div>
               <pre className="m-0 overflow-x-auto rounded-xl border border-hair bg-code px-3.5 py-3 font-mono text-[12px] leading-[1.8] text-ink">
                 <code>{INSTALL_COMMANDS}</code>

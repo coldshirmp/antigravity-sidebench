@@ -4,11 +4,9 @@
  *
  *   node scripts/pack-plugin.mjs
  *   -> out/antigravity-sidebench-<version>-plugin.zip
- *   -> out/antigravity-sidebench-plugin.zip (same bytes, stable name)
  *
- * The stable name is what the sites link to:
- *   https://github.com/coldshirmp/antigravity-sidebench/releases/latest/download/antigravity-sidebench-plugin.zip
- * so a download button keeps working without knowing the version.
+ * The versioned name is what the sites link to; scripts/changelog.mjs rewrites
+ * that URL on every release, so a download button matches the release it sits in.
  *
  * The archive carries the built `dist/`, the plugin manifest and a trimmed
  * `package.json` whose only dependency is the native terminal binding, so the
@@ -30,10 +28,17 @@ const version = pkg.version;
 const archiveRoot = 'antigravity-sidebench';
 const outDir = path.join(root, 'out');
 const zipPath = path.join(outDir, `antigravity-sidebench-${version}-plugin.zip`);
-const stableZipPath = path.join(outDir, 'antigravity-sidebench-plugin.zip');
 
 if (!fs.existsSync(path.join(root, 'dist', 'app.html'))) {
   throw new Error('dist/app.html is missing — run `npm run build` first.');
+}
+
+// Everything the plugin needs is built from source now: anything else in dist/
+// is a leftover from an older pipeline and must not travel with the download.
+const strays = fs.readdirSync(path.join(root, 'dist'))
+  .filter((name) => name !== 'app.html' && name !== 'server.mjs');
+if (strays.length) {
+  console.warn(`warning: dist/ holds unexpected files (${strays.join(', ')}) — run \`npm run build\``);
 }
 
 /* ------------------------------------------------------------------- staging */
@@ -164,10 +169,9 @@ end.writeUInt32LE(offset, 16);
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(zipPath, Buffer.concat([...chunks, ...central, end]));
-fs.copyFileSync(zipPath, stableZipPath);
 
 fs.rmSync(stage, { recursive: true, force: true });
 
 const zipBytes = fs.statSync(zipPath).size;
 console.log(`packed ${files.length} files (${(rawBytes / 1048576).toFixed(1)} MB) into ${path.relative(root, zipPath)} (${(zipBytes / 1048576).toFixed(1)} MB)`);
-console.log(`copied to ${path.relative(root, stableZipPath)} for the site's direct download link`);
+console.log(`release URL: https://github.com/coldshirmp/antigravity-sidebench/releases/download/v${version}/antigravity-sidebench-${version}-plugin.zip`);

@@ -1,11 +1,15 @@
 import { build } from 'esbuild';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
+// dist/ is entirely generated. A file left behind by an older pipeline would
+// otherwise be packed into the plugin archive and inflate the download (it once
+// doubled it), so the folder is rebuilt from empty every time.
+await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 
 // The app must ship as ONE self-contained HTML document: the default CSP blocks
