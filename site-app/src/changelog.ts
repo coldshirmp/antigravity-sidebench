@@ -3,6 +3,18 @@ export type Release = { version: string; date: string; en: string[]; zh: string[
 
 export const CHANGELOG: Release[] = [
   {
+    "version": "0.1.2",
+    "date": "2026-12-12",
+    "en": [
+      "Direct download: every release now also carries `antigravity-sidebench-plugin.zip` under a fixed name, so `/releases/latest/download/antigravity-sidebench-plugin.zip` is a permanent link to the newest build. Both sites use it for a one-click download button.",
+      "The sites document the prebuilt package only now — download, unzip, `npm install --omit=dev`, restart — and the source build lives in the README."
+    ],
+    "zh": [
+      "直链下载：每个 Release 额外附带固定文件名的 `antigravity-sidebench-plugin.zip`，`/releases/latest/download/antigravity-sidebench-plugin.zip` 因此永远指向最新构建。两套官网的下载按钮都改用它，点一下就下载。",
+      "官网只保留构建版安装说明：下载、解压、`npm install --omit=dev`、重启；从源码构建的做法放在 README 里。"
+    ]
+  },
+  {
     "version": "0.1.1",
     "date": "2026-12-12",
     "en": [

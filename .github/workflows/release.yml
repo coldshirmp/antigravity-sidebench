@@ -71,3 +71,4 @@ jobs:
           files: |
             antigravity-sidebench-*-source.zip
             out/antigravity-sidebench-*-plugin.zip
+            out/antigravity-sidebench-plugin.zip

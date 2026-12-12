@@ -91,8 +91,8 @@ export const COPY: Record<Lang, Copy> = {
           body: 'Open Customizations → Plugins, enable antigravity-sidebench, then start the MCP server antigravity-sidebench_editor and open the panel from the sidebar.',
         },
       ],
-      download: 'Open the latest release',
-      note: 'The package ships the built panel, so there is no build step. Working on the source instead? The README has that path.',
+      download: 'Download the plugin package',
+      note: '6.7 MB, and the panel inside is already built. Unzip, run the command above, and Node.js 20+ is all it needs.',
     },
     keys: {
       eyebrow: 'Keys',
@@ -186,8 +186,8 @@ export const COPY: Record<Lang, Copy> = {
           body: '打开「Customizations → Plugins」启用 antigravity-sidebench，启动 MCP 服务 antigravity-sidebench_editor，然后从侧边栏打开面板。',
         },
       ],
-      download: '打开最新版本',
-      note: '包里已含构建好的面板，不需要构建。要改源码，README 里有从源码安装的步骤。',
+      download: '下载插件包',
+      note: '6.7 MB，包里的面板已经构建好。解压后执行上面那行命令即可，只需要 Node.js 20 以上。',
     },
     keys: {
       eyebrow: '快捷键',
@@ -227,3 +227,5 @@ export const REPO = 'https://github.com/coldshirmp/antigravity-sidebench'
 
 export const INSTALL_COMMANDS = `cd antigravity-sidebench
 npm install --omit=dev`
+
+export const DOWNLOAD_URL = `${REPO}/releases/latest/download/antigravity-sidebench-plugin.zip`

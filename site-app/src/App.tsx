@@ -4,7 +4,7 @@ import { GlassActionButton } from '@/components/liquid-glass/glass-action-button
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 
-import { COPY, INSTALL_COMMANDS, REPO, type Lang } from './copy'
+import { COPY, DOWNLOAD_URL, INSTALL_COMMANDS, REPO, type Lang } from './copy'
 import { CHANGELOG } from './changelog'
 import {
   GitHubMark,
@@ -188,7 +188,7 @@ export default function App() {
             <IconLogo className="size-5" />
             <span className="whitespace-nowrap">antigravity-sidebench</span>
             <span className="hidden rounded-full border border-line px-2 py-px font-mono text-[10px] font-normal text-mute sm:inline">
-              0.1.1
+              0.1.2
             </span>
           </a>
 
@@ -444,10 +444,8 @@ export default function App() {
             <div className="rounded-2xl border border-hair bg-panel p-4">
               <div className="mb-3">
                 <a
-                  href={`${REPO}/releases/latest`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[13px] font-medium text-ink underline decoration-line underline-offset-4 transition-colors hover:decoration-ink"
+                  href={DOWNLOAD_URL}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2f6bff] px-3.5 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#2657d6]"
                 >
                   {t.install.download}
                 </a>

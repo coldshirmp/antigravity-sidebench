@@ -48,12 +48,12 @@ English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/a
 
 ### Option 1: prebuilt plugin (recommended)
 
-1. Download `antigravity-sidebench-<version>-plugin.zip` from [Releases](https://github.com/coldshirmp/antigravity-sidebench/releases).
+1. Download [antigravity-sidebench-plugin.zip](https://github.com/coldshirmp/antigravity-sidebench/releases/latest/download/antigravity-sidebench-plugin.zip) — a fixed filename that always points at the latest release; the same archive is also attached with its version in the name.
 2. Unzip it into your Antigravity plugins directory (the archive already contains the `antigravity-sidebench/` folder):
 
    ```powershell
    cd $env:USERPROFILE\.gemini\config\plugins
-   Expand-Archive antigravity-sidebench-X.Y.Z-plugin.zip -DestinationPath .
+   Expand-Archive antigravity-sidebench-plugin.zip -DestinationPath .
    cd antigravity-sidebench
    npm install --omit=dev
    ```
