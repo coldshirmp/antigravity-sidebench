@@ -45,6 +45,29 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 
 ## 安装
 
+### 方式一：安装包（推荐）
+
+1. 从 [Releases](https://github.com/coldshirmp/antigravity-sidebench/releases) 下载 `antigravity-sidebench-<版本>-plugin.zip`。
+2. 解压到 Antigravity 插件目录（压缩包内已包含 `antigravity-sidebench/` 这一层）：
+
+   ```powershell
+   cd $env:USERPROFILE\.gemini\config\plugins
+   Expand-Archive antigravity-sidebench-X.Y.Z-plugin.zip -DestinationPath .
+   cd antigravity-sidebench
+   npm install --omit=dev
+   ```
+
+   macOS/Linux 用 `unzip` 解压，插件目录是 `~/.gemini/config/plugins`。
+   `--omit=dev` 只装终端用的原生依赖（约 8 MB），不需要构建，也不需要官网和编辑器源码。
+
+3. 重启 Antigravity，打开 **Customizations → Plugins**，启用 **antigravity-sidebench**。
+4. 启动 MCP 服务器 `antigravity-sidebench_editor`（前缀来自插件目录名）。
+5. 在侧栏打开面板，或让 Agent 调用 `open_editor`。
+
+### 方式二：从源码
+
+需要 Node.js 20 与完整构建工具链（约 150 MB 依赖）：
+
 1. 把仓库克隆到 Antigravity 插件目录：
 
    ```powershell
@@ -114,6 +137,7 @@ antigravity-sidebench 是一个 [Antigravity](https://antigravity.google) 插件
 ```powershell
 npm install
 npm run build   # 把 ui/ 与 src/ 打包成 dist/app.html、dist/server.mjs
+npm run pack    # 生成 out/antigravity-sidebench-<version>-plugin.zip（免构建插件包）
 npm test        # 用临时 fixture home 跑端到端 MCP 测试
 npm run changelog  # 改完 CHANGELOG.md 后同步两个官网的数据
 ```
@@ -122,7 +146,7 @@ npm run changelog  # 改完 CHANGELOG.md 后同步两个官网的数据
 
 1. 在 `CHANGELOG.md` 写上新版本一节（英文 + 中文），然后 `npm run changelog`
 2. 把 `package.json`、`plugin.json` 的 `version` 一起改掉
-3. 提交后打标签 `vX.Y.Z` 并推送，Release 工作流会读取 CHANGELOG 生成发布说明
+3. 提交后打标签 `vX.Y.Z` 并推送，Release 工作流会读取 CHANGELOG 生成发布说明，并附上源码包与免构建插件包
 
 玻璃版官网开发：
 
@@ -146,6 +170,7 @@ antigravity-sidebench/
 │                        # 构建到 site/liquid-glass/（生成，不提交）
 ├── CHANGELOG.md         # 每个版本的中英文变更记录（发布说明与官网共用）
 ├── dist/                # 构建产物（生成，不提交）
+├── out/                 # 打包产物：免构建插件包（生成，不提交）
 ├── mcp_config.json
 ├── plugin.json
 └── LICENSE

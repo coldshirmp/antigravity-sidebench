@@ -46,6 +46,29 @@ English · [简体中文](README.md) · [Website](https://coldshirmp.github.io/a
 
 ## Install
 
+### Option 1: prebuilt plugin (recommended)
+
+1. Download `antigravity-sidebench-<version>-plugin.zip` from [Releases](https://github.com/coldshirmp/antigravity-sidebench/releases).
+2. Unzip it into your Antigravity plugins directory (the archive already contains the `antigravity-sidebench/` folder):
+
+   ```powershell
+   cd $env:USERPROFILE\.gemini\config\plugins
+   Expand-Archive antigravity-sidebench-X.Y.Z-plugin.zip -DestinationPath .
+   cd antigravity-sidebench
+   npm install --omit=dev
+   ```
+
+   On macOS/Linux unzip it with `unzip`; the plugins directory is `~/.gemini/config/plugins`.
+   `--omit=dev` installs only the native terminal binding (about 8 MB) — no build step and no site or editor sources.
+
+3. Restart Antigravity, open **Customizations → Plugins**, and enable **antigravity-sidebench**.
+4. Start the MCP server `antigravity-sidebench_editor` (the prefix comes from the plugin folder name).
+5. Open the panel from the sidebar, or ask the agent to call `open_editor`.
+
+### Option 2: from source
+
+Needs Node.js 20 and the full build toolchain (about 150 MB of dependencies):
+
 1. Clone the repository into your Antigravity plugins directory:
 
    ```powershell
@@ -122,6 +145,7 @@ base64 because the host CSP blocks external resources.
 ```powershell
 npm install
 npm run build   # bundles ui/ + src/ into dist/app.html and dist/server.mjs
+npm run pack    # writes out/antigravity-sidebench-<version>-plugin.zip (prebuilt plugin)
 npm test        # end-to-end MCP test against a temporary fixture home
 npm run changelog  # after editing CHANGELOG.md, refresh the data both sites read
 ```
@@ -130,7 +154,7 @@ Publishing a release:
 
 1. Add a section for the new version to `CHANGELOG.md` (English + 中文), then run `npm run changelog`
 2. Bump `version` in `package.json` and `plugin.json`
-3. Commit, tag `vX.Y.Z` and push — the release workflow reads the changelog and publishes those notes
+3. Commit, tag `vX.Y.Z` and push — the release workflow reads the changelog, publishes those notes and attaches both the source and the prebuilt plugin zip
 
 Working on the Liquid Glass site:
 
@@ -154,6 +178,7 @@ antigravity-sidebench/
 │                        # builds into site/liquid-glass/ (generated, not committed)
 ├── CHANGELOG.md         # per-version notes in English and 中文 (releases + sites)
 ├── dist/                # build output (generated)
+├── out/                 # packaged plugin zip (generated)
 ├── mcp_config.json
 ├── plugin.json
 └── LICENSE

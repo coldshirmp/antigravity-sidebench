@@ -44,6 +44,12 @@ jobs:
       - name: Verify build
         run: npm run build
 
+      - name: Package plugin
+        run: |
+          set -euo pipefail
+          npm run pack
+          ls -lh out/*.zip
+
       - name: Package source
         run: |
           set -euo pipefail
@@ -64,3 +70,4 @@ jobs:
           body_path: release-notes.md
           files: |
             antigravity-sidebench-*-source.zip
+            out/antigravity-sidebench-*-plugin.zip
